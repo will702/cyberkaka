@@ -1,0 +1,124 @@
+{
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "Kaka Demo"
+        }
+      },
+      "results": [
+        {
+          "ruleId": "DATA-03",
+          "message": {
+            "text": "Masa simpan data belum ditentukan"
+          },
+          "level": "warning",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "orders/archive.ts"
+                },
+                "region": {
+                  "startLine": 49
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "DATA-03-sample"
+          }
+        },
+        {
+          "ruleId": "DOC-04",
+          "message": {
+            "text": "Pemilik layanan belum tercatat"
+          },
+          "level": "note",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "docs/service.md"
+                },
+                "region": {
+                  "startLine": 10
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "DOC-04-sample"
+          }
+        },
+        {
+          "ruleId": "TEST-05",
+          "message": {
+            "text": "Dokumentasi pengujian belum lengkap"
+          },
+          "level": "note",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "docs/testing.md"
+                },
+                "region": {
+                  "startLine": 15
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "TEST-05-sample"
+          }
+        },
+        {
+          "ruleId": "CFG-06",
+          "message": {
+            "text": "Konfigurasi cadangan perlu ditinjau"
+          },
+          "level": "note",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "backup.json"
+                },
+                "region": {
+                  "startLine": 4
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "CFG-06-sample"
+          }
+        },
+        {
+          "ruleId": "LOG-07",
+          "message": {
+            "text": "Kebijakan retensi log belum ditinjau"
+          },
+          "level": "warning",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "log.json"
+                },
+                "region": {
+                  "startLine": 8
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "LOG-07-sample"
+          }
+        }
+      ]
+    }
+  ]
+}

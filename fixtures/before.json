@@ -1,0 +1,542 @@
+{
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "Kaka Demo"
+        }
+      },
+      "results": [
+        {
+          "ruleId": "LOG-01",
+          "message": {
+            "text": "Data pelanggan muncul di log pembayaran"
+          },
+          "level": "error",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "checkout/payment.ts"
+                },
+                "region": {
+                  "startLine": 81
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "LOG-01-sample"
+          }
+        },
+        {
+          "ruleId": "LOG-01",
+          "message": {
+            "text": "Data pelanggan muncul di log pembayaran"
+          },
+          "level": "error",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "checkout/payment.ts"
+                },
+                "region": {
+                  "startLine": 81
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "LOG-01-sample"
+          }
+        },
+        {
+          "ruleId": "LOG-01",
+          "message": {
+            "text": "Data pelanggan muncul di log pembayaran"
+          },
+          "level": "error",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "checkout/payment.ts"
+                },
+                "region": {
+                  "startLine": 81
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "LOG-01-sample"
+          }
+        },
+        {
+          "ruleId": "LOG-01",
+          "message": {
+            "text": "Data pelanggan muncul di log pembayaran"
+          },
+          "level": "error",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "checkout/payment.ts"
+                },
+                "region": {
+                  "startLine": 81
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "LOG-01-sample"
+          }
+        },
+        {
+          "ruleId": "LOG-01",
+          "message": {
+            "text": "Data pelanggan muncul di log pembayaran"
+          },
+          "level": "error",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "checkout/payment.ts"
+                },
+                "region": {
+                  "startLine": 81
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "LOG-01-sample"
+          }
+        },
+        {
+          "ruleId": "LOG-01",
+          "message": {
+            "text": "Data pelanggan muncul di log pembayaran"
+          },
+          "level": "error",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "checkout/payment.ts"
+                },
+                "region": {
+                  "startLine": 81
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "LOG-01-sample"
+          }
+        },
+        {
+          "ruleId": "LOG-01",
+          "message": {
+            "text": "Data pelanggan muncul di log pembayaran"
+          },
+          "level": "error",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "checkout/payment.ts"
+                },
+                "region": {
+                  "startLine": 81
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "LOG-01-sample"
+          }
+        },
+        {
+          "ruleId": "LOG-01",
+          "message": {
+            "text": "Data pelanggan muncul di log pembayaran"
+          },
+          "level": "error",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "checkout/payment.ts"
+                },
+                "region": {
+                  "startLine": 81
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "LOG-01-sample"
+          }
+        },
+        {
+          "ruleId": "DEPS-02",
+          "message": {
+            "text": "Pembaruan dependensi tertunda"
+          },
+          "level": "warning",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "package-lock.json"
+                },
+                "region": {
+                  "startLine": 22
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "DEPS-02-sample"
+          }
+        },
+        {
+          "ruleId": "DEPS-02",
+          "message": {
+            "text": "Pembaruan dependensi tertunda"
+          },
+          "level": "warning",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "package-lock.json"
+                },
+                "region": {
+                  "startLine": 22
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "DEPS-02-sample"
+          }
+        },
+        {
+          "ruleId": "DEPS-02",
+          "message": {
+            "text": "Pembaruan dependensi tertunda"
+          },
+          "level": "warning",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "package-lock.json"
+                },
+                "region": {
+                  "startLine": 22
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "DEPS-02-sample"
+          }
+        },
+        {
+          "ruleId": "DEPS-02",
+          "message": {
+            "text": "Pembaruan dependensi tertunda"
+          },
+          "level": "warning",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "package-lock.json"
+                },
+                "region": {
+                  "startLine": 22
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "DEPS-02-sample"
+          }
+        },
+        {
+          "ruleId": "DEPS-02",
+          "message": {
+            "text": "Pembaruan dependensi tertunda"
+          },
+          "level": "warning",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "package-lock.json"
+                },
+                "region": {
+                  "startLine": 22
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "DEPS-02-sample"
+          }
+        },
+        {
+          "ruleId": "DEPS-02",
+          "message": {
+            "text": "Pembaruan dependensi tertunda"
+          },
+          "level": "warning",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "package-lock.json"
+                },
+                "region": {
+                  "startLine": 22
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "DEPS-02-sample"
+          }
+        },
+        {
+          "ruleId": "DATA-03",
+          "message": {
+            "text": "Masa simpan data belum ditentukan"
+          },
+          "level": "warning",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "orders/archive.ts"
+                },
+                "region": {
+                  "startLine": 49
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "DATA-03-sample"
+          }
+        },
+        {
+          "ruleId": "DATA-03",
+          "message": {
+            "text": "Masa simpan data belum ditentukan"
+          },
+          "level": "warning",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "orders/archive.ts"
+                },
+                "region": {
+                  "startLine": 49
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "DATA-03-sample"
+          }
+        },
+        {
+          "ruleId": "DATA-03",
+          "message": {
+            "text": "Masa simpan data belum ditentukan"
+          },
+          "level": "warning",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "orders/archive.ts"
+                },
+                "region": {
+                  "startLine": 49
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "DATA-03-sample"
+          }
+        },
+        {
+          "ruleId": "DATA-03",
+          "message": {
+            "text": "Masa simpan data belum ditentukan"
+          },
+          "level": "warning",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "orders/archive.ts"
+                },
+                "region": {
+                  "startLine": 49
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "DATA-03-sample"
+          }
+        },
+        {
+          "ruleId": "DOC-04",
+          "message": {
+            "text": "Pemilik layanan belum tercatat"
+          },
+          "level": "note",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "docs/service.md"
+                },
+                "region": {
+                  "startLine": 10
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "DOC-04-sample"
+          }
+        },
+        {
+          "ruleId": "DOC-04",
+          "message": {
+            "text": "Pemilik layanan belum tercatat"
+          },
+          "level": "note",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "docs/service.md"
+                },
+                "region": {
+                  "startLine": 10
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "DOC-04-sample"
+          }
+        },
+        {
+          "ruleId": "DOC-04",
+          "message": {
+            "text": "Pemilik layanan belum tercatat"
+          },
+          "level": "note",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "docs/service.md"
+                },
+                "region": {
+                  "startLine": 10
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "DOC-04-sample"
+          }
+        },
+        {
+          "ruleId": "TEST-05",
+          "message": {
+            "text": "Dokumentasi pengujian belum lengkap"
+          },
+          "level": "note",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "docs/testing.md"
+                },
+                "region": {
+                  "startLine": 15
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "TEST-05-sample"
+          }
+        },
+        {
+          "ruleId": "TEST-05",
+          "message": {
+            "text": "Dokumentasi pengujian belum lengkap"
+          },
+          "level": "note",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "docs/testing.md"
+                },
+                "region": {
+                  "startLine": 15
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "TEST-05-sample"
+          }
+        },
+        {
+          "ruleId": "CFG-06",
+          "message": {
+            "text": "Konfigurasi cadangan perlu ditinjau"
+          },
+          "level": "note",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "backup.json"
+                },
+                "region": {
+                  "startLine": 4
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "CFG-06-sample"
+          }
+        }
+      ]
+    }
+  ]
+}

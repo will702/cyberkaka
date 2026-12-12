@@ -1,0 +1,81 @@
+# CyberKaka
+
+Pendamping tinjauan keamanan untuk tim pengembang kecil. CyberKaka mengolah laporan SARIF yang sudah ada, menghubungkan setiap usulan ke bukti, dan meminta persetujuan sebelum membuat tiket internal.
+
+## Menjalankan demo
+
+Gunakan Node.js 24.12+ atau 26, npm dan Wrangler 4 (diuji dengan 4.151.1 untuk pengemasan). Jalankan dari akar repositori.
+
+```sh
+npm install -g wrangler@4.151.1
+npm ci
+npm run dev
+```
+
+Buka http://127.0.0.1:8787. Peramban menerima ruang PasarKita tersendiri melalui kuki HttpOnly selama 30 hari. Tidak perlu akun atau kata sandi. Gunakan profil baru untuk memulai ruang terpisah. Perubahan antarmuka memerlukan pembangunan ulang.
+
+1. Lihat 24 entri yang dikelompokkan menjadi 6 temuan. Buka salah satu baris untuk melihat referensi sumber.
+2. Jalankan analisis. Periksa catatan pemanggilan alat, lalu pilih **Tinjau usulan**.
+3. Edit tindakan dan kriteria. Setujui dua usulan dan tolak satu. Periksa dua tiket terbuka serta riwayatnya.
+4. Di **Perbandingan**, pilih contoh lanjutan. Dua temuan tidak muncul lagi, empat tetap terlihat dan satu baru muncul. Konfirmasi penyelesaian hanya setelah memeriksa ulang bukti.
+5. Impor contoh awal untuk memulai tinjauan berikutnya. Tiket lama tetap tersimpan. Gunakan tombol muat ulang setelah perubahan dari klien lain.
+
+## Mesin analisis
+
+Tanpa kunci, demo menggunakan aturan deterministik yang ditandai di layar. Untuk penilaian agen AI, isi berkas lokal `.dev.vars` yang diabaikan Git dengan `GEMINI_API_KEY` dan opsional `GEMINI_MODEL` (bawaan `gemini-2.5-flash`). Pilih model yang tersedia di akun dan mendukung pemanggilan fungsi. Mulai ulang Wrangler. Uji dengan kunci valid sebelum merekam. Kegagalan model menghentikan analisis.
+
+Gemini memilih urutan panggilan alat dan prioritas berdasarkan konteks, tingkat laporan, jumlah referensi, dan konflik. Model menerima ID internal serta metadata terbatas. Judul, lokasi berkas dan isi laporan pengguna tidak dikirim. Backend memeriksa ID dan bukti, lalu mengisi rancangan tindakan dari panduan demo atau templat umum. Untuk laporan pengguna, sesuaikan tindakan saat meninjau. Hasil ini tidak membuktikan adanya kerentanan maupun keberhasilan perbaikan.
+
+## Format dan batas data
+
+Gunakan data sintetis yang telah disamarkan. Lihat [contoh awal](fixtures/before.json) dan [lanjutan](fixtures/after.json). Dukungan SARIF 2.1.0 dibatasi hingga 8 runs, 200 hasil dan 1 MiB per permintaan JSON termasuk pembungkus. Setiap hasil memerlukan ruleId, message.text, satu locations[].physicalLocation.artifactLocation.uri dan nama alat pada run. Kunci kelompok memadukan alat, aturan, lokasi dan primaryLocationLineHash bila tersedia. Alternatifnya memakai nomor baris dan pesan. Bandingkan laporan dengan cakupan yang sama. Perubahan jalur atau format dapat menghasilkan perbedaan semu.
+
+Satu ruang demo menyimpan satu laporan aktif dan satu pembanding. R2 menyimpan salinan terstruktur dengan penyamaran dasar. D1 menyimpan keadaan, keputusan dan riwayat. Kuki merupakan akses pemilik ruang demo, tanpa pengelolaan identitas organisasi. Kedaluwarsa membatasi akses, data tersimpan hingga dibersihkan operator. Jangan gunakan data pelanggan. Batasi biaya model di akun penyedia sebelum membuka demo.
+
+## CLI dan MCP
+
+Di menu **CLI & MCP**, buat kunci. Rotasi membatalkan kunci sebelumnya. Simpan melalui variabel lingkungan tanpa mencatat kunci di riwayat perintah.
+
+```sh
+export CYBERKAKA_URL=http://127.0.0.1:8787
+printf 'Kunci: '; stty -echo; read -r CYBERKAKA_KEY; stty echo; echo
+export CYBERKAKA_KEY
+node apps/cli/main.ts login
+unset CYBERKAKA_KEY
+node apps/cli/main.ts import fixtures/before.json
+node apps/cli/main.ts analyze
+node apps/cli/main.ts findings
+node apps/cli/main.ts tickets
+node apps/cli/main.ts compare fixtures/before.json fixtures/after.json
+```
+
+Login menyimpan konfigurasi di ~/.cyberkaka.json dengan izin 0600. Perbandingan dua berkas berjalan lokal. Impor melalui CLI menggantikan laporan aktif seperti impor web. Untuk nama perintah singkat, jalankan `npm link` dari akar proyek.
+
+Tambahkan server stdio ke klien MCP dengan jalur absolut instalasi Anda.
+
+```json
+{"mcpServers":{"cyberkaka":{"command":"node","args":["/absolute/path/cyberkaka/apps/mcp/main.ts"]}}}
+```
+
+Alat baca meliputi list_projects, list_findings, get_finding_evidence, summarize_security_status, compare_reports. draft_remediation_plan menjalankan analisis dan menyimpan usulan. Klien tidak bisa memberi persetujuan. Perlakukan teks laporan sebagai data yang tidak dipercaya.
+
+## Pengujian dan penerapan
+
+```sh
+npm run build
+npm test
+# Opsional setelah build, dengan jsdom 31 terpasang
+JSDOM_PATH=jsdom npm test
+# Di terminal kedua saat npm run dev aktif
+npx playwright install chromium
+npm run e2e
+wrangler deploy --dry-run
+```
+
+Untuk penerapan terpisah, buat D1 dengan `wrangler d1 create cyberkaka`, ganti nilai local-only di wrangler.jsonc dengan ID hasilnya, dan buat bucket privat melalui `wrangler r2 bucket create cyberkaka-reports`. Terapkan `wrangler d1 migrations apply DB --remote`, jalankan `npm run build` dan `wrangler deploy`. Atur rahasia menggunakan `wrangler secret put GEMINI_API_KEY`. Pastikan konfigurasi nama sumber daya, kuota, kunci dan izin sesuai akun. Periksa sesi baru, mode Gemini, alur persetujuan dan perbandingan pada URL publik sebelum menyerahkan.
+
+## Teknologi dan atribusi
+
+React, React DOM, Hono, Zod, SDK MCP TypeScript, Vite, Tailwind CSS dan Vitest (MIT), Lucide React (ISC), TypeScript dan Playwright (Apache-2.0). Ketentuan penyedia berlaku untuk Cloudflare dan Gemini. Lisensi dependensi tetap milik masing-masing pemegang hak. Belum ada lisensi distribusi yang ditetapkan tim untuk kode proyek.
+
+Referensi desain teknis meliputi [GitHub SARIF](https://docs.github.com/en/code-security/reference/code-scanning/sarif-files/sarif-support), [DefectDojo](https://github.com/DefectDojo/django-DefectDojo) dan [Cloudflare Security Audit Skill](https://github.com/cloudflare/security-audit-skill). Data PasarKita sepenuhnya sintetis. Lihat [catatan kompetisi](docs/competition/README.md) untuk batas verifikasi dan penggunaan AI.
