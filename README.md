@@ -1,6 +1,86 @@
-# CyberKaka
+<!-- Setelah logo/banner jadi, simpan di docs/branding/ lalu aktifkan baris ini:
+<p align="center"><img src="docs/branding/banner.png" alt="CyberKaka" width="100%"></p>
+-->
 
-Pendamping tinjauan keamanan untuk tim pengembang kecil. CyberKaka mengolah laporan SARIF yang sudah ada, menghubungkan setiap usulan ke bukti, dan meminta persetujuan sebelum membuat tiket internal.
+<h1 align="center">CyberKaka</h1>
+
+<p align="center">
+  <b>Pendamping tinjauan keamanan rilis untuk tim pengembang kecil.</b><br>
+  Laporan SARIF masuk, prioritas berbasis bukti keluar, manusia yang memutuskan.
+</p>
+
+<p align="center">
+  <img alt="TypeScript 5.9" src="https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white">
+  <img alt="React 19" src="https://img.shields.io/badge/React-19-20232A?logo=react&logoColor=61DAFB">
+  <img alt="Hono" src="https://img.shields.io/badge/Hono-4-E36002?logo=hono&logoColor=white">
+  <img alt="Cloudflare Workers" src="https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20R2-F38020?logo=cloudflare&logoColor=white">
+  <img alt="Gemini" src="https://img.shields.io/badge/Gemini-function%20calling-8E75B2?logo=googlegemini&logoColor=white">
+  <img alt="MCP" src="https://img.shields.io/badge/MCP-stdio-4547C4">
+</p>
+
+<p align="center">
+  <a href="#fitur">Fitur</a> ·
+  <a href="#arsitektur">Arsitektur</a> ·
+  <a href="#menjalankan-demo">Demo</a> ·
+  <a href="#cli-dan-mcp">CLI & MCP</a> ·
+  <a href="#pengujian-dan-penerapan">Pengujian</a>
+</p>
+
+## Fitur
+
+| | Fitur | Penjelasan |
+|---|---|---|
+| 📥 | **Impor SARIF 2.1.0** | Entri berulang dikelompokkan. Contoh sintetis: 24 entri menjadi 6 temuan. |
+| 🤖 | **Agen prioritas** | Gemini memanggil alat dan mengusulkan paling banyak 3 prioritas. |
+| 🔎 | **Jejak bukti** | Setiap temuan menautkan referensi `runs[i].results[j]`. |
+| ✅ | **Persetujuan manusia** | Tiket hanya lahir dari persetujuan di web. |
+| 🔁 | **Perbandingan rilis** | Menandai temuan bertahan, tidak terlihat dan baru. |
+| 🔌 | **Tiga antarmuka** | Web, CLI dan server MCP memakai API yang sama. |
+
+## Arsitektur
+
+```mermaid
+flowchart LR
+  subgraph Klien
+    W["Web (React)"]
+    C["CLI"]
+    M["Server MCP (stdio)"]
+  end
+  subgraph CF["Cloudflare"]
+    A["Worker: API Hono"]
+    D[("D1: keadaan dan riwayat")]
+    R[("R2: salinan laporan")]
+  end
+  G["Gemini API"]
+  W -- "kuki HttpOnly" --> A
+  C -- "kunci Bearer" --> A
+  M -- "kunci Bearer" --> A
+  A <--> D
+  A --> R
+  A <-- "metadata terbatas" --> G
+```
+
+### Alur keputusan
+
+```mermaid
+sequenceDiagram
+  actor U as Pengembang
+  participant A as API
+  participant G as Gemini
+  participant D as D1
+  U->>A: Impor SARIF
+  A->>A: Validasi, samarkan, kelompokkan
+  A->>D: Simpan temuan
+  U->>A: Jalankan analisis
+  loop Maksimal 6 putaran
+    A->>G: Hasil alat dan metadata
+    G-->>A: project_context, inventory, evidence, propose
+  end
+  A->>A: Tolak ID yang belum diperiksa
+  A->>D: Simpan usulan
+  U->>A: Setujui atau tolak (web saja)
+  A->>D: Tiket dan riwayat, terikat versi
+```
 
 ## Menjalankan demo
 
