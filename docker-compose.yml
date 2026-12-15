@@ -1,0 +1,38 @@
+# Jalankan: docker compose up -d --build
+# Dengan HTTPS (domain sudah mengarah ke server):
+#   DOMAIN=cyberkaka.contoh.id docker compose --profile https up -d --build
+services:
+  cyberkaka:
+    build: .
+    image: cyberkaka:latest
+    restart: unless-stopped
+    ports:
+      - "${BIND:-127.0.0.1}:${PORT:-8787}:8787"
+    environment:
+      TRUST_PROXY: "1"
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-}
+      RATE_LIMIT: ${RATE_LIMIT:-30}
+      RATE_PERIOD: ${RATE_PERIOD:-60}
+    volumes:
+      - cyberkaka-data:/data
+
+  caddy:
+    image: caddy:2
+    profiles: [https]
+    restart: unless-stopped
+    depends_on:
+      cyberkaka:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:?Isi DOMAIN untuk profil https}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+
+volumes:
+  cyberkaka-data:
+  caddy-data:

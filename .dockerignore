@@ -1,0 +1,11 @@
+.git
+node_modules
+dist
+data
+.wrangler
+.dev.vars*
+.env*
+docs
+*.md
+Dockerfile
+docker-compose.yml
