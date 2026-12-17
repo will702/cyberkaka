@@ -15,6 +15,8 @@ export type Request = {
   /** Ask for one JSON object in this shape instead of text. */
   schema?: Schema;
   maxOutput: number;
+  /** The messages hold source code, which the filter for report text would garble. */
+  code?: boolean;
   onText?: (text: string) => void;
 };
 export type Reply = {

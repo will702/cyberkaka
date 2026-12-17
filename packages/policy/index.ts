@@ -1,6 +1,6 @@
 /** Who is asking. `owner` is a guest in their own workspace, `account` someone
  * signed in with a passkey. `agent:*` is a model: it may read and propose, never decide. */
-export type Actor = "owner" | "account" | "client" | "agent:triage" | "agent:verify" | "agent:ask" | "agent:code" | "runner";
+export type Actor = "owner" | "account" | "client" | "agent:triage" | "agent:verify" | "agent:ask" | "agent:code" | "agent:fix" | "runner";
 const read = ["project_context", "inventory", "evidence", "prior_decisions"];
 const work = ["state", "proof", "import", "compare", "analyze", "verify"];
 const own = [...work, "ask", "decide", "ticket", "key", "connect", "disconnect", "probe"];
@@ -18,6 +18,8 @@ const code = new Map([
   ["scan", "scan"],
   ["git_commit", "commit"],
 ]);
+/** What the fix agent may call. It hands in its work; Xenon checks and commits it. */
+const fixing = [...code.keys()].filter((t) => t !== "git_commit");
 const rules: Record<Actor, ReadonlySet<string>> = {
   owner: new Set([...own, "register"]),
   account: new Set([...own, "passkey", "open", "create", "remove", "save-key", "jobs", "cancel", "approve", "pair", "revoke"]),
@@ -26,6 +28,7 @@ const rules: Record<Actor, ReadonlySet<string>> = {
   "agent:verify": new Set([...read, "compare_reports", "verify"]),
   "agent:ask": new Set([...read, "compare_reports", "answer"]),
   "agent:code": new Set(code.keys()),
+  "agent:fix": new Set([...fixing, "submit_fix", "false_positive"]),
   // It asks and reports. Approving is for people.
   runner: new Set(["propose", "claim", "approval", "authorize", "finish", "unknown", "settle"]),
 };

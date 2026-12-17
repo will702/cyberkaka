@@ -2,10 +2,10 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { Tool } from "../providers/types.ts";
 import { codeTool } from "../policy/index.ts";
-import { hidden, redactCode } from "../reports/index.ts";
+import { hidden, parse, redactCode } from "../reports/index.ts";
 import { scanners, toSarif, type Scanner } from "../reports/scans.ts";
 import { sha256 } from "../shared/seal.ts";
-import { openRepo, type Token } from "./git.ts";
+import { openRepo, type Token, type Work } from "./git.ts";
 import { openSandbox, type Result, type Sandbox } from "./sandbox.ts";
 import { scanWork } from "./scan.ts";
 /** Set by the person who runs the runner, never read from the repository. */
@@ -91,6 +91,16 @@ export async function openSession(given: z.input<typeof project>, o: { home: str
   };
   /** Installed packages, kept apart from anything else that runs. */
   let deps: Sandbox | undefined;
+  async function test(w: Work) {
+    const clean = await openSandbox(p.image);
+    try {
+      if (deps) await clean.copy(deps);
+      await clean.fill(await w.tar());
+      return { ...show(await clean.run({ command: p.test!, signal: o.signal })), tree: w.tree() };
+    } finally {
+      await clean.close();
+    }
+  }
   type In = { [K in keyof typeof inputs]: z.infer<(typeof inputs)[K]> };
   const run: { [K in keyof In]: (i: In[K]) => Promise<unknown> } = {
     async list_files({ under }) {
@@ -164,14 +174,7 @@ export async function openSession(given: z.input<typeof project>, o: { home: str
       show(await box.run({ command: ["sh", "-c", command], signal: o.signal })),
     async run_tests() {
       if (!p.test) throw Error("No test command is configured for this project.");
-      const clean = await openSandbox(p.image);
-      try {
-        if (deps) await clean.copy(deps);
-        await clean.fill(await work.tar());
-        return { ...show(await clean.run({ command: p.test, signal: o.signal })), tree: work.tree() };
-      } finally {
-        await clean.close();
-      }
+      return test(work);
     },
     async scan({ scanner }) {
       const { report, dropped } = toSarif([await scanWork(scanner, work, o.signal)]);
@@ -195,6 +198,24 @@ export async function openSession(given: z.input<typeof project>, o: { home: str
     base: start,
     branch: o.branch,
     repo,
+    /** For Xenon's own checks. A model never calls these. */
+    own: {
+      canTest: !!p.test,
+      tree: () => work.tree(),
+      read: async (path: string) => String((await work.read(path)) ?? ""),
+      before: async (path: string) => String((await (await repo.work(start)).read(path)) ?? ""),
+      changes: () => repo.changes(start, work.tree()),
+      diff: (path: string) => repo.diff(start, work.tree(), path),
+      /** Run the tests on the code as it was, plus only these files from the edits. */
+      async testBefore(paths: string[] = []) {
+        const w = await repo.work(start);
+        if (paths.length)
+          await w.edit(await Promise.all(paths.map(async (path) => ({ path, content: (await work.read(path))! }))));
+        return test(w);
+      },
+      scan: async (name: Scanner, when: "before" | "now") =>
+        parse(toSarif([await scanWork(name, when === "now" ? work : await repo.work(start), o.signal)]).report),
+    },
     /** Check the policy, then the input, then do it. One call at a time. */
     call(name: string, input: unknown): Promise<unknown> {
       const next = last.then(async () => {

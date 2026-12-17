@@ -199,8 +199,10 @@ export async function openRepo(dir: string, source: string, o: { token?: Token }
       const out = (await git(["diff-tree", "-r", "-z", "--no-renames", "--name-status", from, to])).toString().split("\0");
       return Array.from({ length: out.length >> 1 }, (_, i) => [out[2 * i], out[2 * i + 1]] as const);
     },
-    diff: async (from: string, to: string) =>
-      (await git(["diff", "--no-ext-diff", "--no-textconv", "--no-color", from, to, "--"])).toString(),
+    diff: async (from: string, to: string, path?: string) =>
+      (
+        await git(["diff", "--no-ext-diff", "--no-textconv", "--no-color", from, to, "--", ...(path ? [":(literal)" + path] : [])])
+      ).toString(),
     /**
      * Push one exact commit, only if the branch there is still what was approved.
      * False means the remote refused it. An error means nobody knows yet.
