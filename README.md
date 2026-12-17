@@ -91,7 +91,7 @@ npm ci
 npm run dev
 ```
 
-Buka http://127.0.0.1:8787. Peramban menerima ruang PasarKita tersendiri melalui kuki HttpOnly selama 30 hari. Tidak perlu akun atau kata sandi. Gunakan profil baru untuk memulai ruang terpisah. Perubahan antarmuka memerlukan pembangunan ulang.
+Buka http://127.0.0.1:8787. Peramban menerima ruang PasarKita tersendiri melalui kuki HttpOnly selama 30 hari. Tidak perlu akun atau kata sandi. Bila fitur akun aktif, ruang tamu bisa disimpan dengan passkey. Gunakan profil baru untuk memulai ruang terpisah. Perubahan antarmuka memerlukan pembangunan ulang.
 
 Antarmuka web berbahasa Inggris.
 
@@ -124,8 +124,9 @@ DOMAIN=xenon.contoh.id docker compose --profile https up -d --build
 | `TRUST_PROXY` | `1` di compose | Baca `X-Forwarded-For/Proto` dari reverse proxy. Matikan bila port dibuka langsung ke internet |
 | `RATE_LIMIT`, `RATE_PERIOD` | `30`, `60` | Batas POST per IP per periode (detik) |
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | kosong | Satu kunci Gemini untuk seluruh server |
-| `XENON_FEATURES` | kosong | `providers` mengizinkan kunci model milik pengguna, `custom-url` menambah alamat kompatibel OpenAI |
-| `XENON_SECRET` | kosong | Mengenkripsi kunci pengguna di kuki, minimal 32 karakter. Tanpa ini `providers` tetap mati |
+| `XENON_FEATURES` | kosong | `providers` mengizinkan kunci model milik pengguna, `custom-url` menambah alamat kompatibel OpenAI, `accounts` mengaktifkan passkey, `checkpoints` menerbitkan catatan, `jobs` untuk pekerjaan runner (belum ada runner) |
+| `XENON_SECRET` | kosong | Mengenkripsi kunci pengguna di kuki, minimal 32 karakter. Tanpa ini `providers` tetap mati. Menggantinya membuat kunci tersimpan tidak bisa dibuka lagi |
+| `XENON_ORIGIN` | kosong | Alamat persis situs, wajib untuk `accounts`. Di komputer sendiri pakai `http://localhost:8787`, bukan `127.0.0.1` |
 
 Migrasi di `migrations/` diterapkan otomatis saat server mulai. Ruang kedaluwarsa dibersihkan setiap jam. Di Cloudflare, pembersihan berjalan lewat Cron Trigger harian. `GET /api/health` dipakai untuk healthcheck. Tanpa Docker, jalankan `npm run build` lalu `npm start` (Node.js 24). Cadangkan volume dengan `docker compose cp xenon:/data ./cadangan`. Bila Docker Hub membatasi unduhan, ganti base image lewat `--build-arg NODE_IMAGE=<mirror>/node:24-slim`.
 
@@ -133,7 +134,7 @@ Migrasi di `migrations/` diterapkan otomatis saat server mulai. Ruang kedaluwars
 
 Tanpa kunci, demo menggunakan aturan deterministik yang ditandai di layar. Untuk penilaian agen AI, isi berkas lokal `.dev.vars` yang diabaikan Git dengan `GEMINI_API_KEY` dan opsional `GEMINI_MODEL` (bawaan `gemini-3.5-flash-lite`) serta `GEMINI_THINKING` (anggaran token penalaran; tanpa ini memakai bawaan model). Pilih model yang tersedia di akun dan mendukung pemanggilan fungsi. Mulai ulang Wrangler. Uji dengan kunci valid sebelum merekam.
 
-Dengan `XENON_FEATURES=providers` dan `XENON_SECRET`, setiap pengguna dapat memilih Anthropic, OpenAI atau Gemini beserta model dan kuncinya di **Connect**. Kunci dienkripsi di kuki HttpOnly yang berakhir bersama sesi peramban, terikat pada satu ruang, penyedia dan alamat, dan tidak disimpan di server. Server tetap melihat kunci saat agen berjalan. CLI dan MCP tidak bisa memakainya. Jika model pilihan tidak bisa dipakai, analisis diblokir dengan alasannya dan tidak diganti diam-diam. Model di luar daftar `packages/providers/models.ts` harus lulus **Test connection** lebih dulu. `custom-url` menambah alamat HTTPS publik yang kompatibel dengan OpenAI. Di Docker, koneksi dikunci ke alamat IP yang sudah diperiksa. Di Workers, pemeriksaan DNS terjadi sebelum koneksi, sehingga masih ada celah kecil bila jawaban DNS berubah di antaranya.
+Dengan `XENON_FEATURES=providers` dan `XENON_SECRET`, setiap pengguna dapat memilih Anthropic, OpenAI atau Gemini beserta model dan kuncinya di **Connect**. Kunci dienkripsi di kuki HttpOnly yang berakhir bersama sesi peramban, terikat pada satu ruang, penyedia dan alamat, dan tidak disimpan di server kecuali Anda memilih menyimpannya di akun. Server tetap melihat kunci saat agen berjalan. CLI dan MCP hanya bisa memakai kunci yang disimpan. Jika model pilihan tidak bisa dipakai, analisis diblokir dengan alasannya dan tidak diganti diam-diam. Model di luar daftar `packages/providers/models.ts` harus lulus **Test connection** lebih dulu. `custom-url` menambah alamat HTTPS publik yang kompatibel dengan OpenAI. Di Docker, koneksi dikunci ke alamat IP yang sudah diperiksa. Di Workers, pemeriksaan DNS terjadi sebelum koneksi, sehingga masih ada celah kecil bila jawaban DNS berubah di antaranya.
 
 Setiap proses dibatasi 16 permintaan jaringan, 80 pemanggilan alat, 400.000 token dan $1, dengan satu proses per ruang. Balasan terakhir bisa sedikit melewati batas token atau biaya. Bila harga model tidak diketahui, hanya token yang ditampilkan.
 
@@ -149,13 +150,39 @@ Setelah laporan lanjutan dimuat, **Check fixes** meminta agen menilai setiap tem
 
 Setiap perubahan ruang disimpan dengan hash SHA-256 yang mencakup hash entri sebelumnya, waktu, peristiwa dan isi ruang. `GET /api/proof` mengembalikan seluruh rantai, dan halaman **Ledger** menghitung ulang semuanya di peramban. Mengubah, menghapus atau menukar entri akan terdeteksi.
 
-Ini bukan blockchain. Pengelola server dapat menulis ulang seluruh catatan. Tanda terima yang Anda simpan mengungkap penulisan ulang sampai entri itu, bukan entri sesudahnya. Entri sebelum migrasi `0002.sql` tidak tersegel.
+Mulai migrasi `0006.sql`, hash juga mencakup pelaku (tamu, akun atau klien) dan hash laporan yang disimpan. Entri lama tetap bisa diverifikasi.
+
+Ini bukan blockchain. Tanpa checkpoint, pengelola server dapat menulis ulang seluruh catatan. Tanda terima yang Anda simpan mengungkap penulisan ulang sampai entri itu, bukan entri sesudahnya. Entri sebelum migrasi `0002.sql` tidak tersegel.
+
+### Akun
+
+Dengan `accounts` dan `XENON_ORIGIN`, tamu dapat menyimpan ruangnya beserta seluruh catatan memakai passkey di **Connect**, lalu membukanya di perangkat lain. Satu akun memuat hingga 20 ruang. Sesi berlaku 7 hari dan langsung berakhir di server saat keluar. Menambah passkey, menyimpan kunci model dan menghapus ruang memerlukan passkey yang dipakai dalam 10 menit terakhir. Xenon tidak menyimpan nama atau email, jadi akun tidak bisa dipulihkan bila semua passkey hilang.
+
+### Checkpoint publik
+
+Dengan `checkpoints`, server menandatangani daftar hash terakhir dari catatan milik akun, lalu menerbitkannya ke repositori GitHub, log transparansi Sigstore, atau keduanya. Berkas hanya berisi hash dan nomor entri. Jadwalnya setiap jam di Docker dan mengikuti Cron Trigger harian di Cloudflare. Entri setelah checkpoint terakhir masih bisa ditulis ulang. **Entri di log Sigstore bersifat permanen dan tidak bisa dihapus.**
+
+```sh
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -out checkpoint.pem   # rahasia
+openssl pkcs8 -topk8 -nocrypt -in checkpoint.pem -outform DER | openssl base64 -A     # XENON_CHECKPOINT_KEY
+openssl pkey -in checkpoint.pem -pubout -out publisher.pem                           # simpan di repositori publik
+```
+
+Isi `XENON_CHECKPOINT_REPO` (`pemilik/nama`) dan `XENON_CHECKPOINT_TOKEN` (izin *Contents: write* hanya untuk repositori itu), dan/atau `XENON_CHECKPOINT_LOG=https://rekor.sigstore.dev`.
+
+Pemeriksa mandiri berjalan luring tanpa dependensi. Unduh catatan lewat **Download log**, lalu bandingkan dengan salinan repositori publik:
+
+```sh
+node apps/verify/main.ts xenon-log-12.json --key publisher.pem --checkpoints ../repositori-publik/checkpoints
+```
+
+Kode keluar 3 berarti tidak ada checkpoint yang mencakup catatan itu: masih baru, milik tamu, atau disusun ulang dari awal. `--receipt <hash>` mencocokkan tanda terima yang pernah Anda simpan. Saat mengganti kunci, tambahkan kunci publik baru ke `publisher.pem` tanpa menghapus yang lama.
 
 ## Format dan batas data
 
 Gunakan data sintetis yang telah disamarkan. Lihat [contoh awal](fixtures/before.json) dan [lanjutan](fixtures/after.json). Dukungan SARIF 2.1.0 dibatasi hingga 8 runs, 200 hasil dan 1 MiB per permintaan JSON termasuk pembungkus. Setiap hasil memerlukan ruleId, message.text, satu locations[].physicalLocation.artifactLocation.uri dan nama alat pada run. Kunci kelompok memadukan alat, aturan, lokasi dan primaryLocationLineHash bila tersedia. Alternatifnya memakai nomor baris dan pesan. Bandingkan laporan dengan cakupan yang sama. Perubahan jalur atau format dapat menghasilkan perbedaan semu.
 
-Satu ruang demo menyimpan satu laporan aktif dan satu pembanding. R2 menyimpan salinan terstruktur dengan penyamaran dasar. D1 menyimpan keadaan, keputusan, penolakan terakhir (maksimal 50) dan riwayat. Kuki merupakan akses pemilik ruang demo, tanpa pengelolaan identitas organisasi. Kedaluwarsa membatasi akses, data tersimpan hingga dibersihkan operator. Jangan gunakan data pelanggan. Batasi biaya model di akun penyedia sebelum membuka demo.
+Satu ruang demo menyimpan satu laporan aktif dan satu pembanding. R2 menyimpan salinan terstruktur dengan penyamaran dasar. D1 menyimpan keadaan, keputusan, penolakan terakhir (maksimal 50) dan riwayat. Kuki merupakan akses pemilik ruang demo, tanpa pengelolaan identitas organisasi. Ruang milik akun tidak kedaluwarsa dan dihapus lewat **Connect**. Kedaluwarsa membatasi akses, data tersimpan hingga dibersihkan operator. Jangan gunakan data pelanggan. Batasi biaya model di akun penyedia sebelum membuka demo.
 
 ## CLI dan MCP
 
@@ -200,10 +227,10 @@ node tests/providers.live.ts
 wrangler deploy --dry-run
 ```
 
-Untuk penerapan terpisah, buat D1 dengan `wrangler d1 create xenon`, ganti `database_id` di wrangler.jsonc dengan ID hasilnya, dan buat bucket privat melalui `wrangler r2 bucket create xenon-reports`. Terapkan `wrangler d1 migrations apply DB --remote`, jalankan `npm run build` dan `wrangler deploy`. Atur rahasia menggunakan `wrangler secret put GEMINI_API_KEY`, dan `XENON_SECRET` bila `XENON_FEATURES` diaktifkan. Pastikan konfigurasi nama sumber daya, kuota, kunci dan izin sesuai akun. Periksa sesi baru, mode agen, alur persetujuan dan perbandingan pada URL publik sebelum menyerahkan.
+Untuk penerapan terpisah, buat D1 dengan `wrangler d1 create xenon`, ganti `database_id` di wrangler.jsonc dengan ID hasilnya, dan buat bucket privat melalui `wrangler r2 bucket create xenon-reports`. Terapkan `wrangler d1 migrations apply DB --remote`, jalankan `npm run build` dan `wrangler deploy`. Atur rahasia menggunakan `wrangler secret put GEMINI_API_KEY`, dan `XENON_SECRET`, `XENON_CHECKPOINT_KEY` serta `XENON_CHECKPOINT_TOKEN` sesuai fitur yang diaktifkan. Pastikan konfigurasi nama sumber daya, kuota, kunci dan izin sesuai akun. Periksa sesi baru, mode agen, alur persetujuan dan perbandingan pada URL publik sebelum menyerahkan.
 
 ## Teknologi dan atribusi
 
-React, React DOM, Hono, Zod, SDK MCP TypeScript, Vite, Phosphor Icons dan Vitest (MIT), Source Serif 4, Geist dan JetBrains Mono (OFL-1.1), TypeScript dan Playwright (Apache-2.0). Ketentuan penyedia berlaku untuk Cloudflare dan penyedia model yang dipakai. Lisensi dependensi tetap milik masing-masing pemegang hak. Belum ada lisensi distribusi yang ditetapkan tim untuk kode proyek.
+React, React DOM, Hono, Zod, SDK MCP TypeScript, Vite, Phosphor Icons, SimpleWebAuthn dan Vitest (MIT), Source Serif 4, Geist dan JetBrains Mono (OFL-1.1), TypeScript dan Playwright (Apache-2.0). Ketentuan penyedia berlaku untuk Cloudflare dan penyedia model yang dipakai. Lisensi dependensi tetap milik masing-masing pemegang hak. Belum ada lisensi distribusi yang ditetapkan tim untuk kode proyek.
 
 Referensi desain teknis meliputi [GitHub SARIF](https://docs.github.com/en/code-security/reference/code-scanning/sarif-files/sarif-support), [DefectDojo](https://github.com/DefectDojo/django-DefectDojo) dan [Cloudflare Security Audit Skill](https://github.com/cloudflare/security-audit-skill). Data PasarKita sepenuhnya sintetis. Lihat [catatan kompetisi](docs/competition/README.md) untuk batas verifikasi dan penggunaan AI.

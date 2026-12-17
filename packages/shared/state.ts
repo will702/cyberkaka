@@ -28,6 +28,8 @@ export type State = {
 export type View = State & {
   version: number;
   ai: boolean;
+  /** This server lets people keep a workspace with a passkey. */
+  accounts: boolean;
   engine: {
     /** Who supplies the model: the user, the server, or nobody (local rules). */
     source: "own" | "server" | "rules";

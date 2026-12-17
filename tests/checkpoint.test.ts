@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, expect, it, vi } from "vitest";
 import { checkpoint } from "../apps/api/checkpoint.ts";
-import { fromDer, logged, pem, sign, toDer, type Signed } from "../packages/shared/checkpoint.ts";
+import { checkAnchors, fromDer, logged, pem, sign, toDer, type Signed } from "../packages/shared/checkpoint.ts";
 import { genesis, seal, sha256, verifyChain, type Entry } from "../packages/shared/seal.ts";
 import { harness, jar } from "./harness.ts";
 import { passkey } from "./passkey.ts";
@@ -72,14 +72,14 @@ const publish = (h: ReturnType<typeof harness>) => checkpoint(h.env as never, ne
 const files = (w: ReturnType<typeof world>) =>
   [...w.git].sort().map(([, v]) => Buffer.from(v, "base64").toString());
 const folders: string[] = [];
-async function tool(proof: object, published?: string[], key = publisher.open) {
+async function tool(proof: object, published?: string[], key = publisher.open, extra: string[] = []) {
   const dir = mkdtempSync(join(tmpdir(), "xenon-verify-"));
   folders.push(dir);
   const ledger = join(dir, "ledger");
   writeFileSync(ledger, JSON.stringify(proof));
   writeFileSync(join(dir, "key.pem"), pem(key));
   published?.forEach((f, i) => f && writeFileSync(join(dir, String(i + 1).padStart(8, "0") + ".json"), f));
-  const args = ["apps/verify/main.ts", ledger, ...(published ? ["--key", join(dir, "key.pem"), "--checkpoints", dir] : [])];
+  const args = ["apps/verify/main.ts", ledger, ...(published ? ["--key", join(dir, "key.pem"), "--checkpoints", dir] : []), ...extra];
   return promisify(execFile)(process.execPath, args).then(
     ({ stdout }) => ({ code: 0, out: stdout }),
     (e) => ({ code: e.code as number, out: e.stdout + e.stderr }),
@@ -176,6 +176,20 @@ it("publishes account ledgers once, and a rebuilt ledger no longer matches", asy
   const forged = { entries: await rebuild(entries), state };
   expect((await tool(forged)).code).toBe(0);
   expect(await tool(forged, published)).toMatchObject({ code: 1, out: expect.stringContaining("published a different entry") });
+  // Changing the very first entry gives the ledger a new identity. That is never an OK.
+  const first = { entries: await rebuild([{ ...entries[0], created: "2020-01-01T00:00:00.000Z" }, ...entries.slice(1)]), state };
+  expect(await tool(first, published)).toMatchObject({ code: 3, out: expect.stringContaining("UNPROVEN") });
+  const receipt = ["--receipt", entries[1].hash!];
+  expect(await tool(first, undefined, undefined, receipt)).toMatchObject({ code: 1, out: expect.stringContaining("receipt") });
+  expect((await tool(honest, undefined, undefined, receipt)).code).toBe(0);
+  // The server's own checkpoint counts too, and must be the published one.
+  const body = JSON.parse(proof.checkpoint.body);
+  for (const change of [{ heads: [[entries[0].hash, 3, "f".repeat(64)]] }, { created: "later" }]) {
+    const lie = await sign(publisher.secret, JSON.stringify({ ...body, ...change }));
+    expect((await tool({ entries, state, checkpoint: { ...lie, log: null } }, published)).code).toBe(1);
+  }
+  expect((await tool({ entries, state, checkpoint: { ...proof.checkpoint, log: null } }, published)).code).toBe(0);
+  expect((await tool({ entries })).out).toContain("no workspace content");
   // So do checkpoints that were signed by someone else, dropped or cut off at the start.
   expect((await tool(honest, published, pair().open)).out).toContain("not signed with the expected key");
   expect((await tool(honest, ["", published[1]])).out).toContain("first published checkpoint is missing");
@@ -201,6 +215,35 @@ it("looks before it repeats a publish whose answer was lost", async () => {
   h.db.exec("UPDATE checkpoints SET git=NULL");
   await expect(publish(h)).rejects.toThrow("different checkpoint");
   expect(w.git.get(path)).toBe(btoa("something else"));
+});
+it("keeps publishing after the signing key is replaced", async () => {
+  const h = harness(settings),
+    w = world(),
+    next = pair();
+  const web = await member(h);
+  w.lose = 1;
+  await expect(publish(h)).rejects.toThrow();
+  h.db.exec("UPDATE checkpoints SET git=NULL");
+  w.git.clear();
+  Object.assign(h.env, { XENON_CHECKPOINT_KEY: next.secret });
+  await web.go("analyze", { version: 1 });
+  await publish(h);
+  const { entries, state } = await read(await web.go("proof"));
+  const published = files(w);
+  expect(published.map((f) => JSON.parse(f).key)).toEqual([publisher.open, next.open]);
+  expect((await tool({ entries, state }, published)).code).toBe(1);
+  const both = [publisher.open, next.open];
+  expect(await checkAnchors(entries, published.map((f) => JSON.parse(f)), both)).toMatchObject({ ok: true, through: 2 });
+});
+it("notices when the unsealed start of an old ledger is gone", async () => {
+  const list: Entry[] = [];
+  for (const version of [3, 4]) {
+    const e = { version, created: "t", event: "e", digest: "d", prev: list.at(-1)?.hash ?? genesis };
+    list.push({ ...e, hash: await seal(e) });
+  }
+  const old = [1, 2].map((version) => ({ version, created: "t", event: "e", prev: null, digest: null, hash: null }));
+  expect(await verifyChain([...old, ...list])).toMatchObject({ ok: true, unsealed: 2 });
+  expect(await verifyChain(list)).toMatchObject({ ok: false, broken: 3 });
 });
 it("publishes nothing unless it is switched on", async () => {
   for (const off of [{ XENON_FEATURES: "accounts" }, { XENON_CHECKPOINT_KEY: undefined }, { XENON_CHECKPOINT_TOKEN: undefined, XENON_CHECKPOINT_LOG: undefined }]) {

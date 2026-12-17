@@ -36,6 +36,9 @@ export function gate(action: string): Gate {
   if (!found) throw Error("not allowed: " + action.slice(0, 40));
   return found;
 }
+/** Automatic actions that leave a change behind. If a runner vanishes during one,
+ * someone has to look before it runs again. */
+export const changing = ["edit", "commit"];
 /** Actions that also need the passkey used within the last few minutes. */
 const recent = new Set(["passkey", "remove", "save-key"]);
 export const needsRecent = (action: string) => recent.has(action);

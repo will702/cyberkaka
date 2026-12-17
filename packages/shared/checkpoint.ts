@@ -101,20 +101,20 @@ export const logId = (entries: Entry[]) => entries.find((e) => e.hash)?.hash ?? 
 export type Anchored = { ok: boolean; through?: number; checked: number; reason?: string };
 /**
  * Compare a log with published checkpoints, given in order from number 1 or as a
- * single file. `key` is the publisher's key, which must come from somewhere other
- * than the server being checked.
+ * single file. `keys` are the publisher's, past ones included. They must come from
+ * somewhere other than the server being checked.
  */
 export async function checkAnchors(
   entries: Entry[],
   files: Signed[],
-  key: string,
+  keys: string[],
 ): Promise<Anchored> {
   const id = logId(entries);
   const result: Anchored = { ok: true, checked: 0 };
   const fail = (reason: string): Anchored => ({ ...result, ok: false, reason });
   let last: { n: number; hash: string } | undefined;
   for (const file of files) {
-    if (file.key !== key || !(await signedBy(key, file.body, file.signature)))
+    if (!keys.includes(file.key) || !(await signedBy(file.key, file.body, file.signature)))
       return fail("A checkpoint is not signed with the expected key.");
     const body = JSON.parse(file.body) as Body;
     if (body.xenon !== "checkpoint-1") return fail("A checkpoint has an unknown format.");

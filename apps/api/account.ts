@@ -11,6 +11,7 @@ import { z } from "zod";
 import { allowed, needsRecent, type Actor } from "../../packages/policy/index.ts";
 import { sha256 as digest } from "../../packages/shared/seal.ts";
 import type { State } from "../../packages/shared/state.ts";
+import { sweep } from "../../packages/jobs/index.ts";
 import { change, createSpace, erase, sample } from "./space.ts";
 import type { Env } from "./index.ts";
 type C = Context<{ Bindings: Env }>;
@@ -334,6 +335,13 @@ account.post("/:step", async (c) => {
     const { confirm } = z.object({ confirm: z.string() }).parse(body);
     const { project } = JSON.parse(row.data) as State;
     if (confirm !== project) throw refuse("Type the workspace name exactly to delete it.");
+    await sweep(db, row.id, now);
+    const busy = await db
+      .prepare("SELECT 1 FROM steps WHERE space=? AND status IN ('running','unknown') LIMIT 1")
+      .bind(row.id)
+      .first();
+    // Deleting it now would erase the only record of something that may have happened.
+    if (busy) throw refuse("A job step is running or its result is unknown. Settle it first.", 409);
     const next =
       (
         await db

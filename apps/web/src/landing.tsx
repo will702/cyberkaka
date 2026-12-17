@@ -107,9 +107,10 @@ export function Landing({ state, ledger }: { state: View; ledger?: Ledger }) {
             <div>
               <dt>The log is not a blockchain.</dt>
               <dd>
-                It is a hash chain on one server. Edits show, but whoever runs
-                the server could rebuild the entire log. A receipt you save
-                exposes a rewrite of anything up to that point.
+                It is a hash chain on one server.{" "}
+                {ledger?.publishes
+                  ? "For workspaces in an account, signed checkpoints are published outside it, so rebuilding anything up to the last one would show. Entries after that, and guest workspaces, rely on a receipt you save."
+                  : "Edits show, but whoever runs the server could rebuild the entire log. A receipt you save exposes a rewrite of anything up to that point."}
               </dd>
             </div>
             <div>
@@ -131,10 +132,13 @@ export function Landing({ state, ledger }: { state: View; ledger?: Ledger }) {
               </dd>
             </div>
             <div>
-              <dt>Workspaces are temporary.</dt>
+              <dt>
+                {state.accounts ? "Guest workspaces are temporary." : "Workspaces are temporary."}
+              </dt>
               <dd>
-                There are no accounts. A cookie in this browser is the only way
-                into your workspace, and it expires after 30 days.
+                {state.accounts
+                  ? "Without a passkey, a cookie in this browser is the only way in, and it expires after 30 days. A passkey keeps the workspace and its log. Xenon stores no email, so if you lose every passkey, nobody can let you back in."
+                  : "There are no accounts. A cookie in this browser is the only way into your workspace, and it expires after 30 days."}
               </dd>
             </div>
           </dl>

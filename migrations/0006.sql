@@ -28,7 +28,7 @@ END;
 -- Signed lists of ledger heads, published outside this server.
 CREATE TABLE checkpoints (
  n INTEGER PRIMARY KEY, created TEXT NOT NULL, body TEXT NOT NULL, signature TEXT NOT NULL,
- git TEXT, log TEXT
+ key TEXT NOT NULL, git TEXT, log TEXT
 );
 CREATE TABLE anchors (
  space TEXT NOT NULL, version INTEGER NOT NULL, n INTEGER NOT NULL, PRIMARY KEY(space,version)

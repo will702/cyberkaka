@@ -1,4 +1,4 @@
-import { gate } from "../policy/index.ts";
+import { changing, gate } from "../policy/index.ts";
 import { sha256 } from "../shared/seal.ts";
 import { approvalText, readApproval, type Approval } from "./approval.ts";
 export type Scope = { repository: string; domain: string; environment: string };
@@ -50,12 +50,13 @@ export async function create(
 }
 /** Settle what time has decided: lost holders and jobs past their deadline. */
 export async function sweep(db: D1Database, space: string, now = Date.now()) {
-  const used =
-    "EXISTS(SELECT 1 FROM approvals a WHERE a.job=steps.job AND a.n=steps.n AND a.status='used')";
+  // A privileged step without a used approval has not acted yet, so it may be taken again.
+  const acted = `(EXISTS(SELECT 1 FROM approvals a WHERE a.job=steps.job AND a.n=steps.n AND a.status='used')
+    OR action IN (SELECT value FROM json_each('${JSON.stringify(changing)}')))`;
   const lost = "space=? AND status='running' AND lease<=?";
   await db.batch([
     // It may have happened. Only the live state can say, so nobody retries it.
-    db.prepare(`UPDATE steps SET status='unknown',holder=NULL,lease=NULL WHERE ${lost} AND ${used}`).bind(space, now),
+    db.prepare(`UPDATE steps SET status='unknown',holder=NULL,lease=NULL WHERE ${lost} AND ${acted}`).bind(space, now),
     db.prepare(`UPDATE steps SET status='failed',output='No answer from the runner.',holder=NULL,lease=NULL WHERE ${lost} AND attempts>=?`).bind(space, now, most.tries),
     db.prepare(`UPDATE steps SET status='pending',holder=NULL,lease=NULL WHERE ${lost}`).bind(space, now),
     db.prepare(`UPDATE jobs SET status='cancelled' WHERE space=? AND status IN ('queued','running') AND deadline<=?`).bind(space, now),
@@ -223,7 +224,7 @@ export async function finish(
   return !!done.meta.changes;
 }
 /**
- * Settle a privileged step whose outcome was unknown, after reading the live state.
+ * Settle a step whose outcome was unknown, after reading the live state.
  * If it did not happen, the job fails: doing it again takes a new job and approval.
  */
 export async function settle(

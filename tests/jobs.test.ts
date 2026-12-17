@@ -223,3 +223,27 @@ it("asks to type the target's name for what cannot be undone", async () => {
   expect((await s.ask({ confirm: "shop" })).status).toBe(400);
   expect((await s.ask({ confirm: "shop.example" })).status).toBe(200);
 });
+it("looks before repeating an automatic step that changes something", async () => {
+  const h = harness(on),
+    { space } = await member(h),
+    db = h.env.DB,
+    now = Date.now();
+  await create(db, space, { ...scope, kind: "k", ms: 3600000, steps: [{ action: "commit", plan: "1" }] }, now);
+  const step = (await claim(db, space, "r", lease, now))!;
+  expect(await claim(db, space, "r2", lease, now + 2000)).toBeUndefined();
+  expect(h.db.prepare("SELECT status FROM steps").get()!.status).toBe("unknown");
+  expect(await settle(db, step, true, "the commit exists")).toBe(true);
+  expect(h.db.prepare("SELECT status FROM jobs").get()!.status).toBe("done");
+});
+it("keeps a workspace while a step is running or its result is unknown", async () => {
+  const s = await setup();
+  await s.approve();
+  const step = (await claim(s.db, s.space, "r", lease))!;
+  await authorize(s.db, step, "r", live);
+  const remove = () => s.web.go("account/remove", { confirm: "PasarKita" });
+  expect((await remove()).status).toBe(409);
+  await sweep(s.db, s.space, Date.now() + 5000);
+  expect((await remove()).status).toBe(409);
+  await settle(s.db, step, true, "live");
+  expect((await remove()).status).toBe(200);
+});

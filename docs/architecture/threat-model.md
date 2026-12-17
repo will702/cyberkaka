@@ -32,4 +32,7 @@ Provider keys, repository and cloud credentials, source code, findings, approval
 - **Cost caps can be passed by one reply.** Usage is known only after a reply arrives.
 - **The server sees the key while it is in use.** A session key is encrypted in the cookie, but the server decrypts it for each run.
 - **Containers share the host kernel.** They are weaker isolation than a virtual machine.
-- **A ledger on one server can be rebuilt by its operator** until checkpoints ship in Stage 2.
+- **Entries after the last checkpoint can be rebuilt by the operator.** So can guest ledgers, which are never published, and any ledger on a server without checkpoints.
+- **Checkpoints show when an account ledger changed.** They hold only hashes, but the timing and number of entries are public.
+- **A lost passkey cannot be recovered.** No email or name is stored, so there is nothing to recover an account with.
+- **A dishonest server can withhold or misreport job state.** It cannot forge an approval, once the runner checks signatures itself in Stage 3.

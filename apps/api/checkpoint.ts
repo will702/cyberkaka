@@ -28,7 +28,7 @@ export const publishes = (env: Env) => {
     log = !!env.XENON_CHECKPOINT_LOG;
   return { git, log, on: on && !!env.XENON_CHECKPOINT_KEY && (git || log) };
 };
-type Row = { n: number; body: string; signature: string; git: string | null; log: string | null };
+type Row = { n: number; body: string; signature: string; key: string; git: string | null; log: string | null };
 const call = (url: string, init: RequestInit = {}) =>
   fetch(url, { ...init, redirect: "manual", signal: AbortSignal.timeout(30000) });
 const encode = (s: string) => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
@@ -84,13 +84,12 @@ export async function checkpoint(env: Env, now = new Date(), logKey = rekorKey) 
     let made = 0;
     while (made < rounds && (await collect(env, now))) made++;
     const { results } = await env.DB.prepare(
-      "SELECT n,body,signature,git,log FROM checkpoints WHERE (git IS NULL AND ?) OR (log IS NULL AND ?) ORDER BY n LIMIT 50",
+      "SELECT n,body,signature,key,git,log FROM checkpoints WHERE (git IS NULL AND ?) OR (log IS NULL AND ?) ORDER BY n LIMIT 50",
     )
       .bind(Number(to.git), Number(to.log))
       .all<Row>();
-    const { key } = await sign(env.XENON_CHECKPOINT_KEY!, "");
     for (const row of results) {
-      const signed: Signed = { body: row.body, signature: row.signature, key };
+      const signed: Signed = { body: row.body, signature: row.signature, key: row.key };
       if (to.git && !row.git)
         await env.DB.prepare("UPDATE checkpoints SET git=? WHERE n=?")
           .bind(await toGit(env, row.n, JSON.stringify(signed)), row.n)
@@ -130,8 +129,8 @@ async function collect(env: Env, now: Date) {
   const signed = await sign(env.XENON_CHECKPOINT_KEY!, JSON.stringify(body));
   await db.batch([
     db
-      .prepare("INSERT INTO checkpoints(n,created,body,signature) VALUES(?,?,?,?)")
-      .bind(body.n, body.created, signed.body, signed.signature),
+      .prepare("INSERT INTO checkpoints(n,created,body,signature,key) VALUES(?,?,?,?,?)")
+      .bind(body.n, body.created, signed.body, signed.signature, signed.key),
     db
       .prepare(
         "INSERT INTO anchors(space,version,n) SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]'),? FROM json_each(?)",
@@ -143,7 +142,7 @@ async function collect(env: Env, now: Date) {
 /** The newest published checkpoint that covers this workspace. */
 export async function latest(env: Env, space: string) {
   const row = await env.DB.prepare(
-    `SELECT c.n,c.created,c.body,c.signature,c.git,c.log,a.version FROM anchors a JOIN checkpoints c ON c.n=a.n
+    `SELECT c.n,c.created,c.body,c.signature,c.key,c.git,c.log,a.version FROM anchors a JOIN checkpoints c ON c.n=a.n
      WHERE a.space=? AND (c.git IS NOT NULL OR c.log IS NOT NULL) ORDER BY a.version DESC LIMIT 1`,
   )
     .bind(space)
