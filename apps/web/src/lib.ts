@@ -30,7 +30,7 @@ export const verdicts: Record<string, string> = {
   new_finding: "New",
 };
 
-async function request(path: string, body?: object) {
+export async function request(path: string, body?: object) {
   const res = await fetch("/api/" + path, {
     method: body ? "POST" : "GET",
     headers: { "content-type": "application/json" },

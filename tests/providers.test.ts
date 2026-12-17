@@ -18,7 +18,7 @@ import { coverage } from "../packages/reports/coverage.ts";
 import { scanners, toSarif } from "../packages/reports/scans.ts";
 import { pinnedFetch } from "../apps/server/bindings.ts";
 import type { View } from "../packages/shared/state.ts";
-import { harness } from "./harness.ts";
+import { harness, jar } from "./harness.ts";
 import { fake, type Call, type Turn } from "./fakes.ts";
 import before from "../fixtures/before.json";
 import after from "../fixtures/after.json";
@@ -207,32 +207,6 @@ it("accepts only public HTTPS addresses", async () => {
 const settings = { XENON_SECRET: "s".repeat(32), XENON_FEATURES: "providers,custom-url" };
 type Browser = ReturnType<ReturnType<typeof harness>["browser"]>;
 const view = async (web: Browser, key?: string) => (await (await web("state", undefined, key)).json()) as View;
-/** The harness browser keeps one cookie; this one keeps them all, like a real one. */
-function jar(h: ReturnType<typeof harness>) {
-  const cookies = new Map<string, string>();
-  const go = async (path: string, body?: object) => {
-    const res = await h.app.request(
-      "http://localhost/api/" + path,
-      {
-        method: body ? "POST" : "GET",
-        body: JSON.stringify(body),
-        headers: {
-          "content-type": "application/json",
-          cookie: [...cookies].map(([k, v]) => k + "=" + v).join("; "),
-        },
-      },
-      h.env,
-    );
-    for (const line of res.headers.getSetCookie()) {
-      const [pair] = line.split(";"),
-        at = pair.indexOf("=");
-      if (/max-age=0/i.test(line)) cookies.delete(pair.slice(0, at));
-      else cookies.set(pair.slice(0, at), pair.slice(at + 1));
-    }
-    return res;
-  };
-  return { go, cookies, state: async () => (await (await go("state")).json()) as View };
-}
 it("uses the browser's key for one workspace and provider, and stores it nowhere", async () => {
   const logs = ["log", "error", "warn"].map((m) => vi.spyOn(console, m as "log").mockImplementation(() => {}));
   const h = harness(settings),

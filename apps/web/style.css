@@ -653,6 +653,34 @@ footer a {
 .agent-form select {
   min-width: 8rem;
 }
+.inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 1rem;
+  margin: 1rem 0;
+}
+.inline-form label {
+  flex: 0 1 20rem;
+}
+.console section > .actions,
+.console section > .code + .code {
+  margin-top: 1rem;
+}
+.workspaces .hint {
+  margin: 0;
+}
+.workspaces {
+  max-width: 44rem;
+}
+.workspaces li {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.75rem 0;
+  border-bottom: 1px solid var(--rule);
+  overflow-wrap: anywhere;
+}
 .engine-form {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { getCookie, setCookie } from "hono/cookie";
+import { setCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import before from "../../fixtures/before.json" with { type: "json" };
@@ -14,7 +14,9 @@ import { ask } from "../../packages/agent/ask.ts";
 import type { Prior } from "../../packages/agent/tools.ts";
 import type { State, Decision } from "../../packages/shared/state.ts";
 import { allowed } from "../../packages/policy/index.ts";
-import { genesis, seal, sha256 as digest } from "../../packages/shared/seal.ts";
+import { sha256 as digest } from "../../packages/shared/seal.ts";
+import { account, actor, guestCookie, locate, type Space } from "./account.ts";
+import { change, createSpace, erase, sample } from "./space.ts";
 import { choose, connect, forget, type Settings } from "./engine.ts";
 export type Env = Settings & {
   LIMIT: RateLimit;
@@ -68,7 +70,6 @@ const prior = (d: State): Prior[] => [
     }),
   ),
 ];
-const scope = "xenon_session";
 /** A run that failed. Provider errors carry fixed text, so they are safe to show. */
 const failed = (message: string) => (cause: unknown) => {
   if (cause instanceof HTTPException) throw cause;
@@ -130,38 +131,9 @@ app.get("/api/health", async (c) => {
   return c.json({ ok: true });
 });
 app.post("/api/session", async (c) => {
-  const token = crypto.randomUUID(),
-    id = await digest(token);
-  const data: State = {
-    project: "PasarKita",
-    demo: true,
-    report: crypto.randomUUID(),
-    findings: await parse(before),
-    tickets: [],
-    decisions: [],
-  };
-  const json = JSON.stringify(data),
-    entry = {
-      prev: genesis,
-      version: 0,
-      created: new Date().toISOString(),
-      event: "Workspace opened with the PasarKita sample",
-      digest: await digest(json),
-    };
-  await c.env.DB.prepare(
-    "INSERT INTO spaces(id,data,event,expires,changed,digest,head) VALUES(?,?,?,?,?,?,?)",
-  )
-    .bind(
-      id,
-      json,
-      entry.event,
-      Date.now() + 30 * 86400000,
-      entry.created,
-      entry.digest,
-      await seal(entry),
-    )
-    .run();
-  setCookie(c, scope, token, {
+  const token = crypto.randomUUID();
+  await createSpace(c.env.DB, await sample(), Date.now() + 30 * 86400000, undefined, token);
+  setCookie(c, guestCookie, token, {
     httpOnly: true,
     secure: c.req.url.startsWith("https:"),
     sameSite: "Strict",
@@ -171,28 +143,24 @@ app.post("/api/session", async (c) => {
   forget(c);
   return c.json({ ok: true });
 });
+app.route("/api/account", account);
 app.all("/api/:action", async (c) => {
   const action = c.req.param("action"),
     auth = c.req.header("authorization");
-  const token = auth ? auth.match(/^Bearer (.+)$/)?.[1] : getCookie(c, scope);
   const db = c.env.DB;
-  const row =
-    token &&
-    (await db
-      .prepare(
-        "SELECT * FROM spaces WHERE " +
-          (auth ? "client" : "id") +
-          "=? AND expires>?",
-      )
-      .bind(await digest(token), Date.now())
-      .first<{
-        id: string;
-        version: number;
-        data: string;
-        head: string | null;
-      }>());
+  const bearer = auth?.match(/^Bearer (.+)$/)?.[1];
+  const found = !auth
+    ? await locate(c)
+    : bearer && {
+        session: undefined,
+        row: await db
+          .prepare("SELECT * FROM spaces WHERE client=? AND expires>?")
+          .bind(await digest(bearer), Date.now())
+          .first<Space>(),
+      };
+  const row = found && found.row;
   if (!row) throw new HTTPException(401, { message: "This workspace session has expired." });
-  if (!allowed(auth ? "client" : "owner", action)) {
+  if (!allowed(auth ? "client" : actor(found.session), action)) {
     if (!auth) throw bad();
     throw new HTTPException(403, {
       message:
@@ -386,28 +354,9 @@ app.all("/api/:action", async (c) => {
   const json = JSON.stringify(data);
   if (new TextEncoder().encode(json).length > 1500000)
     throw bad("This workspace is full.");
-  const entry = {
-    prev: row.head ?? genesis,
-    version: version + 1,
-    created: new Date().toISOString(),
-    event,
-    digest: await digest(json),
-  };
-  const update = await db
-    .prepare(
-      "UPDATE spaces SET data=?,event=?,changed=?,digest=?,head=?,version=version+1,client=coalesce(?,client) WHERE id=? AND version=?",
-    )
-    .bind(
-      json,
-      event,
-      entry.created,
-      entry.digest,
-      await seal(entry),
-      key ? await digest(key) : null,
-      id,
-      version,
-    )
-    .run();
+  const update = await (
+    await change(db, row, { json, event, client: key && (await digest(key)) })
+  ).run();
   if (!update.meta.changes) throw stale();
   commit?.();
   return c.json({ ok: true, key });
@@ -430,19 +379,10 @@ export async function purge(
     .bind(now)
     .all<{ id: string }>();
   for (const { id } of results) {
-    let cursor: string | undefined;
-    do {
-      const page = await env.REPORTS.list({ prefix: id + "/", cursor });
-      if (page.objects.length)
-        await env.REPORTS.delete(page.objects.map((o) => o.key));
-      cursor = page.truncated ? page.cursor : undefined;
-    } while (cursor);
-    await env.DB.prepare("DELETE FROM history WHERE space=?").bind(id).run();
-    await env.DB.prepare("DELETE FROM leases WHERE space=?").bind(id).run();
-    await env.DB.prepare("DELETE FROM spaces WHERE id=? AND expires<=?")
-      .bind(id, now)
-      .run();
+    await erase(env, id);
   }
+  await env.DB.prepare("DELETE FROM sessions WHERE expires<=?").bind(now).run();
+  await env.DB.prepare("DELETE FROM challenges WHERE expires<=?").bind(now).run();
   return results.length;
 }
 export default {

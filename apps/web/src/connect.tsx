@@ -1,5 +1,6 @@
 import type { Sync } from "./lib.ts";
 import { Code } from "./parts.tsx";
+import { Account } from "./account.tsx";
 import { Engine } from "./engine.tsx";
 import type { View } from "../../../packages/shared/state.ts";
 
@@ -62,6 +63,7 @@ node apps/cli/main.ts analyze`}
           )}
         </Code>
       </section>
+      <Account state={state} sync={sync} />
       <Engine state={state} busy={busy} sync={sync} />
     </>
   );

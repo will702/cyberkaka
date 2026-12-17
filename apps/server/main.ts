@@ -32,6 +32,7 @@ const env: Env = {
   GEMINI_THINKING: process.env.GEMINI_THINKING || undefined,
   XENON_SECRET: process.env.XENON_SECRET || undefined,
   XENON_FEATURES: process.env.XENON_FEATURES || undefined,
+  XENON_ORIGIN: process.env.XENON_ORIGIN || undefined,
   EGRESS: pinnedFetch,
 };
 

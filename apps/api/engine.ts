@@ -20,8 +20,10 @@ export type Settings = {
   GEMINI_THINKING?: string;
   /** Encrypts model keys in the browser's cookie. At least 32 characters. */
   XENON_SECRET?: string;
-  /** Comma-separated: providers, custom-url. */
+  /** Comma-separated: providers, custom-url, accounts. */
   XENON_FEATURES?: string;
+  /** The one address people sign in at, such as https://xenon.example.com. */
+  XENON_ORIGIN?: string;
   /** Node only: a fetch that connects to the address it checked. */
   EGRESS?: Fetch;
 };

@@ -11,21 +11,46 @@ import type { Fetch } from "../../packages/providers/types.ts";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
 type Value = string | number | null;
+type Result = { success: boolean; meta: object };
+type Statement = {
+  /** Sinkron, agar batch tidak disela permintaan lain. */
+  now: () => Result;
+  bind: (...next: Value[]) => Statement;
+  run: () => Promise<Result>;
+  first: () => Promise<unknown>;
+  all: () => Promise<{ success: boolean; results: unknown[] }>;
+};
 
 /** Subset D1 yang dipakai API, di atas node:sqlite. */
 export function sqlite(path: string) {
   const db = new DatabaseSync(path);
   db.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;");
-  const statement = (sql: string, values: Value[] = []) => {
+  const statement = (sql: string, values: Value[] = []): Statement => {
     const s = db.prepare(sql);
+    const run = () => ({ success: true, meta: s.run(...values) });
     return {
+      now: run,
       bind: (...next: Value[]) => statement(sql, next),
-      run: async () => ({ success: true, meta: s.run(...values) }),
+      run: async () => run(),
       first: async () => s.get(...values) ?? null,
       all: async () => ({ success: true, results: s.all(...values) }),
     };
   };
-  const d1 = { prepare: (sql: string) => statement(sql) };
+  const d1 = {
+    prepare: (sql: string) => statement(sql),
+    /** Seperti D1: semua berhasil atau tidak satu pun. */
+    async batch(list: ReturnType<typeof statement>[]) {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const results = list.map((s) => s.now());
+        db.exec("COMMIT");
+        return results;
+      } catch (e) {
+        db.exec("ROLLBACK");
+        throw e;
+      }
+    },
+  };
   return { db, d1: d1 as unknown as D1Database };
 }
 
