@@ -124,7 +124,7 @@ DOMAIN=xenon.contoh.id docker compose --profile https up -d --build
 | `TRUST_PROXY` | `1` di compose | Baca `X-Forwarded-For/Proto` dari reverse proxy. Matikan bila port dibuka langsung ke internet |
 | `RATE_LIMIT`, `RATE_PERIOD` | `30`, `60` | Batas POST per IP per periode (detik) |
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | kosong | Satu kunci Gemini untuk seluruh server |
-| `XENON_FEATURES` | kosong | `providers` mengizinkan kunci model milik pengguna, `custom-url` menambah alamat kompatibel OpenAI, `accounts` mengaktifkan passkey, `checkpoints` menerbitkan catatan, `jobs` untuk pekerjaan runner (belum ada runner) |
+| `XENON_FEATURES` | kosong | `providers` mengizinkan kunci model milik pengguna, `custom-url` menambah alamat kompatibel OpenAI, `accounts` mengaktifkan passkey, `checkpoints` menerbitkan catatan, `jobs` mengizinkan runner dan persetujuan push (perlu `accounts`) |
 | `XENON_SECRET` | kosong | Mengenkripsi kunci pengguna di kuki, minimal 32 karakter. Tanpa ini `providers` tetap mati. Menggantinya membuat kunci tersimpan tidak bisa dibuka lagi |
 | `XENON_ORIGIN` | kosong | Alamat persis situs, wajib untuk `accounts`. Di komputer sendiri pakai `http://localhost:8787`, bukan `127.0.0.1` |
 
@@ -212,6 +212,39 @@ Tambahkan server stdio ke klien MCP dengan jalur absolut instalasi Anda.
 
 Alat baca meliputi list_projects, list_findings, get_finding_evidence, get_proposals, get_decisions, summarize_security_status dan compare_reports. draft_remediation_plan menjalankan analisis dengan tujuan dan batas usulan opsional, verify_fixes menjalankan penilaian perbaikan, dan import_report mengunggah berkas SARIF lokal sebagai laporan aktif atau pembanding. Sumber daya `xenon://report/findings`, `proposals` dan `decisions` serta prompt `triage_release` tersedia untuk klien. Klien tidak bisa memberi persetujuan; tanya agen hanya ada di web. Perlakukan teks laporan sebagai data yang tidak dipercaya.
 
+## Runner
+
+Runner mengerjakan kode di komputer Anda sendiri. Perlu Docker 28 atau lebih baru, serta server dengan `XENON_FEATURES=accounts,jobs`. Daftarkan proyek di `~/.xenon/projects.json`:
+
+```json
+{
+  "toko": {
+    "source": "/jalur/lengkap/toko",
+    "remote": "https://github.com/pemilik/toko.git",
+    "install": ["npm", "ci", "--ignore-scripts"],
+    "test": ["npm", "test"],
+    "shareCode": false
+  }
+}
+```
+
+```sh
+node apps/cli/main.ts runner pair https://alamat-xenon     # kode dari Connect
+node apps/cli/main.ts runner start                         # menunggu push yang disetujui
+node apps/cli/main.ts runner work toko xenon/perbaikan     # satu "alat {json}" per baris
+node apps/cli/main.ts runner push toko xenon/perbaikan     # minta persetujuan push
+```
+
+- **Alat:** list_files, read_file, search_code, edit_file, delete_file, install, run_command, run_tests, scan, git_diff, git_commit. Contoh baris: `read_file {"path":"src/a.js"}`.
+- **MCP:** alat yang sama muncul hanya untuk proyek dengan `"shareCode": true`. Kode proyek itu lalu terlihat oleh klien MCP dan penyedia modelnya. Klien memulai dengan `open_work` dan tidak bisa push.
+- **Push:** hanya ke cabang `xenon/*`, dan setiap kali perlu passkey. Runner memeriksa sendiri tanda tangannya. Layar persetujuan dan terminal menampilkan daftar berkas yang berubah, dengan peringatan untuk berkas yang bisa berjalan sendiri seperti alur CI. Terminal juga menampilkan isi perubahannya. Untuk HTTPS, isi `XENON_GIT_TOKEN` dengan token yang hanya berlaku untuk repositori itu. Token hanya dikirim ke `XENON_GIT_TOKEN_HOST`, bawaannya `github.com`.
+- **Hasil commit** ada di salinan milik runner di `~/.xenon/repos`, bukan di folder kerja Anda.
+- **Passkey baru** tidak dikenal oleh runner lama. Passkey yang dihapus tetap dipercaya runner lama. Pasangkan ulang runner setiap kali passkey berubah.
+
+**Yang diberikan sandbox:** setiap perintah berjalan di kontainer sekali pakai tanpa root, tanpa jaringan, tanpa kredensial, tanpa folder komputer Anda dan tanpa soket Docker, dengan batas CPU, memori, proses, disk dan waktu. Saat `install`, hanya registri yang terdaftar yang bisa dihubungi, dan hanya berkas paket (`manifests`) yang ada di sana. Tes selalu berjalan di sandbox baru. Pemindai memakai sandbox baru, dan jaringannya mati saat kode ada di dalamnya; npm audit hanya menerima dua berkas paket.
+
+**Yang tidak diberikan:** kontainer berbagi kernel dengan sistem yang menjalankan Docker, jadi lebih lemah daripada mesin virtual. Kode di repositori, termasuk rahasia yang ikut di-commit, terlihat di dalam sandbox. Penyamaran rahasia bekerja berdasarkan pola dan hanya mencegah ketidaksengajaan; model yang sengaja mencari rahasia di proyek `shareCode` bisa melewatinya. Nama berkas dalam sebuah push terlihat oleh server Xenon. Perintah `scan` lama tetap menjalankan pemindai langsung di komputer Anda.
+
 ## Pengujian dan penerapan
 
 ```sh
@@ -222,6 +255,8 @@ JSDOM_PATH=jsdom npm test
 # Di terminal kedua saat npm run dev aktif
 npx playwright install chromium
 npm run e2e
+# Perlu Docker: pasangkan runner, perbaiki, uji, setujui dan push dengan proses sungguhan
+node tests/runner.live.ts
 # Opsional, berbayar: uji model sungguhan dengan kunci dari variabel lingkungan
 node tests/providers.live.ts
 wrangler deploy --dry-run

@@ -104,6 +104,7 @@ export async function erase(env: Pick<Env, "DB" | "REPORTS">, id: string) {
       "DELETE FROM approvals WHERE space=?",
       "DELETE FROM steps WHERE space=?",
       "DELETE FROM jobs WHERE space=?",
+      "DELETE FROM runners WHERE space=?",
       "DELETE FROM spaces WHERE id=?",
     ].map((sql) => env.DB.prepare(sql).bind(id)),
   );

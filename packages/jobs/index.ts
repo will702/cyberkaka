@@ -23,7 +23,7 @@ const privileged = (action: string) => gate(action) !== "auto";
 export async function create(
   db: D1Database,
   space: string,
-  job: Scope & { kind: string; steps: Plan[]; ms: number },
+  job: Scope & { kind: string; steps: Plan[]; ms: number; runner?: string },
   now = Date.now(),
 ) {
   // Throws for an action the policy does not know.
@@ -32,10 +32,10 @@ export async function create(
   const [made] = await db.batch([
     db
       .prepare(
-        `INSERT INTO jobs(id,space,kind,repository,domain,environment,status,created,deadline)
-         SELECT ?,?,?,?,?,?,'queued',?,? WHERE (SELECT count(*) FROM jobs WHERE space=? AND status IN ${open})<?`,
+        `INSERT INTO jobs(id,space,kind,repository,domain,environment,status,created,deadline,runner)
+         SELECT ?,?,?,?,?,?,'queued',?,?,? WHERE (SELECT count(*) FROM jobs WHERE space=? AND status IN ${open})<?`,
       )
-      .bind(id, space, job.kind, job.repository, job.domain, job.environment, now, now + job.ms, space, most.jobs),
+      .bind(id, space, job.kind, job.repository, job.domain, job.environment, now, now + job.ms, job.runner ?? null, space, most.jobs),
     ...(await Promise.all(
       job.steps.map(async (s, n) =>
         db
@@ -109,11 +109,11 @@ export async function claim(
       `SELECT s.job,s.n,s.space,s.action,s.plan,s.hash,s.attempts+1 attempts,j.repository,j.domain,j.environment,
         EXISTS(SELECT 1 FROM approvals a WHERE a.job=s.job AND a.n=s.n AND a.status='approved') ready
        FROM steps s JOIN jobs j ON j.id=s.job
-       WHERE s.space=? AND s.status='pending' AND j.status IN ('queued','running')
+       WHERE s.space=? AND s.status='pending' AND j.status IN ('queued','running') AND (j.runner IS NULL OR j.runner=?)
         AND NOT EXISTS(SELECT 1 FROM steps p WHERE p.job=s.job AND p.n<s.n AND p.status<>'done')
        ORDER BY j.created, j.rowid`,
     )
-    .bind(space)
+    .bind(space, holder)
     .all<Omit<Step, "key"> & { ready: number }>();
   for (const { ready, ...step } of results) {
     if (privileged(step.action) && !ready) continue;
@@ -212,7 +212,8 @@ export async function finish(
   result: { ok: boolean; output: string },
   now = Date.now(),
 ) {
-  const approved = privileged(step.action)
+  // Without a used approval nothing can have happened, so only a failure is believable.
+  const approved = privileged(step.action) && result.ok
     ? " AND EXISTS(SELECT 1 FROM approvals a WHERE a.job=steps.job AND a.n=steps.n AND a.status='used')"
     : "";
   const [done] = await db.batch([

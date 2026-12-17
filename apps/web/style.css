@@ -681,7 +681,9 @@ footer a {
   flex: 0 1 20rem;
 }
 .console section > .actions,
-.console section > .code + .code {
+.console section > .code + .code,
+.console .job,
+.job > .actions {
   margin-top: 1rem;
 }
 .workspaces .hint {
