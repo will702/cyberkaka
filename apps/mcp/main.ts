@@ -86,7 +86,7 @@ server.registerTool(
         .filter((t) => t.finding.key === f.key)
         .map(({ ticket, done, owner }) => ({ ticket, done, owner })),
       verification: s.verification?.items.find(
-        (i) => i.id === id && i.verdict !== "temuan_baru",
+        (i) => i.id === id && i.verdict !== "new_finding",
       ),
     });
   },
@@ -113,7 +113,7 @@ read("get_decisions", "Show human decisions, tickets and earlier rejections. Rea
     id: finding.id,
     rule: finding.rule,
     verification: s.verification?.items.find(
-      (i) => i.id === finding.id && i.verdict !== "temuan_baru",
+      (i) => i.id === finding.id && i.verdict !== "new_finding",
     ),
   })),
   rejectedRules: [...new Set((s.rejections ?? []).map((r) => r.rule))],

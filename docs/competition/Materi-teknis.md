@@ -6,7 +6,7 @@ Satu bagian untuk satu slide. Diagram ada di [README](../../README.md#arsitektur
 
 | Lapisan | Teknologi | Alasan |
 |---|---|---|
-| Antarmuka web | React 19, Tailwind CSS 4, Lucide, Vite 8 | Satu halaman, aset statis disajikan Worker |
+| Antarmuka web | React 19, CSS, Phosphor Icons, Vite 8 | Satu halaman, aset statis disajikan Worker |
 | API | Hono 4 di Cloudflare Workers | Ringan, satu penerapan untuk web dan API |
 | Validasi | Zod 4 | Memeriksa SARIF, keputusan dan argumen alat model |
 | Basis data | Cloudflare D1 (SQLite) | Keadaan ruang, versi, riwayat |
@@ -57,7 +57,7 @@ Tiga klien, satu API, satu sumber keadaan.
 Pagar pengaman:
 
 - Maksimal 6 putaran, batas waktu 35 detik.
-- Model hanya menerima metadata terbatas, tanpa pesan dan jalur berkas pengguna.
+- Model menerima judul dan aturan yang disamarkan serta alias jalur berkas. Jalur asli tidak dikirim.
 - Usulan untuk ID yang belum diperiksa ditolak.
 - Teks tindakan berasal dari panduan atau templat, bukan dari model. Alasan prioritas ditulis model.
 - Model gagal: analisis berhenti, tidak ada tiket.

@@ -5,26 +5,20 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import before from "../../fixtures/before.json" with { type: "json" };
 import after from "../../fixtures/after.json" with { type: "json" };
-import { parse, compare } from "../../packages/reports/index.ts";
+import { align, parse, compare } from "../../packages/reports/index.ts";
 import { analyze, type Settings } from "../../packages/agent/index.ts";
 import { verifyFixes } from "../../packages/agent/verify.ts";
 import { ask } from "../../packages/agent/ask.ts";
 import type { Prior } from "../../packages/agent/tools.ts";
 import type { State, Decision } from "../../packages/shared/state.ts";
+import { genesis, seal, sha256 as digest } from "../../packages/shared/seal.ts";
 export type Env = Settings & {
   LIMIT: RateLimit;
   DB: D1Database;
   REPORTS: R2Bucket;
 };
 export const app = new Hono<{ Bindings: Env }>();
-const digest = async (s: string) =>
-  Array.from(
-    new Uint8Array(
-      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)),
-    ),
-    (b) => b.toString(16).padStart(2, "0"),
-  ).join("");
-const bad = (message = "Permintaan tidak valid.") =>
+const bad = (message = "That request is not valid.") =>
   new HTTPException(400, { message });
 const prior = (d: State): Prior[] => [
   ...d.tickets.map(
@@ -42,7 +36,9 @@ const prior = (d: State): Prior[] => [
   ),
   ...d.decisions.flatMap((v): Prior[] => {
     const f = d.findings.find((x) => x.id === v.id);
-    return f && !v.ticket
+    return f &&
+      !v.ticket &&
+      !d.rejections?.some((r) => r.id === v.id && r.report === d.report)
       ? [
           {
             id: f.id,
@@ -73,14 +69,14 @@ app.use(
   "/api/*",
   bodyLimit({
     maxSize: 1024 * 1024,
-    onError: (c) => c.json({ error: "Maksimal 1 MB." }, 413),
+    onError: (c) => c.json({ error: "The report is larger than 1 MB." }, 413),
   }),
 );
 app.use("/api/*", async (c, next) => {
   c.header("Cache-Control", "no-store");
   const origin = c.req.header("Origin");
   if (origin && origin !== new URL(c.req.url).origin)
-    throw new HTTPException(403, { message: "Origin ditolak." });
+    throw new HTTPException(403, { message: "Requests from another site are refused." });
   if (
     c.req.method === "POST" &&
     c.req.header("content-type") !== "application/json"
@@ -92,7 +88,7 @@ app.use("/api/*", async (c, next) => {
     });
     if (!budget.success)
       throw new HTTPException(429, {
-        message: "Terlalu banyak permintaan. Coba lagi sebentar.",
+        message: "Too many requests. Wait a minute and try again.",
       });
   }
   await next();
@@ -112,10 +108,26 @@ app.post("/api/session", async (c) => {
     tickets: [],
     decisions: [],
   };
+  const json = JSON.stringify(data),
+    entry = {
+      prev: genesis,
+      version: 0,
+      created: new Date().toISOString(),
+      event: "Workspace opened with the PasarKita sample",
+      digest: await digest(json),
+    };
   await c.env.DB.prepare(
-    "INSERT INTO spaces(id,data,event,expires) VALUES(?,?,?,?)",
+    "INSERT INTO spaces(id,data,event,expires,changed,digest,head) VALUES(?,?,?,?,?,?,?)",
   )
-    .bind(id, JSON.stringify(data), "Demo", Date.now() + 30 * 86400000)
+    .bind(
+      id,
+      json,
+      entry.event,
+      Date.now() + 30 * 86400000,
+      entry.created,
+      entry.digest,
+      await seal(entry),
+    )
     .run();
   setCookie(c, scope, token, {
     httpOnly: true,
@@ -140,25 +152,39 @@ app.all("/api/:action", async (c) => {
           "=? AND expires>?",
       )
       .bind(await digest(token), Date.now())
-      .first<{ id: string; version: number; data: string }>());
-  if (!row) throw new HTTPException(401, { message: "Sesi tidak aktif." });
+      .first<{
+        id: string;
+        version: number;
+        data: string;
+        head: string | null;
+      }>());
+  if (!row) throw new HTTPException(401, { message: "This workspace session has expired." });
   const { id, version } = row;
   const data: State = JSON.parse(row.data);
   if (action === "state" && c.req.method === "GET") {
     const history = (
       await db
         .prepare(
-          "SELECT created,event FROM history WHERE space=? ORDER BY version DESC LIMIT 50",
+          "SELECT version,created,event,hash FROM history WHERE space=? ORDER BY version DESC LIMIT 50",
         )
         .bind(id)
         .all()
     ).results;
     return c.json({ ...data, version, ai: !!c.env.GEMINI_API_KEY, history });
   }
+  if (action === "proof" && c.req.method === "GET") {
+    const { results } = await db
+      .prepare(
+        "SELECT version,created,event,prev,digest,hash FROM history WHERE space=? AND version<=? ORDER BY version",
+      )
+      .bind(id, version)
+      .all();
+    return c.json({ entries: results, state: row.data });
+  }
   if (c.req.method !== "POST") throw bad();
   if (auth && !["import", "analyze", "compare", "verify"].includes(action))
     throw new HTTPException(403, {
-      message: action === "ask" ? "Tanya agen hanya di web." : "Perlu persetujuan di web.",
+      message: action === "ask" ? "Agent chat is only available on the web." : "Decisions can only be made on the web.",
     });
   const body = await c.req.json().catch(() => {
     throw bad();
@@ -166,21 +192,21 @@ app.all("/api/:action", async (c) => {
   if (!body || typeof body !== "object") throw bad();
   const stale = () =>
     new HTTPException(409, {
-      message: "Versi berubah. Muat ulang untuk memeriksa keputusan.",
+      message: "This workspace changed somewhere else. Reload to see the latest version.",
     });
   if (body.version !== version) throw stale();
   let event = "",
     key: string | undefined;
   if (action === "key") {
     key = crypto.randomUUID();
-    event = "Kunci klien diperbarui";
+    event = "Client key replaced";
   } else if (action === "import" || action === "compare") {
     const demo = body.demo === true;
     const findings = await parse(
       demo ? (action === "import" ? before : after) : body.report,
     ).catch(() => {
       throw bad(
-        "Gunakan SARIF 2.1.0 sesuai format CyberKaka (maks. 200 entri).",
+        "Use a SARIF 2.1.0 report with at most 8 runs and 200 results.",
       );
     });
     const report = crypto.randomUUID();
@@ -194,29 +220,28 @@ app.all("/api/:action", async (c) => {
       delete data.verification;
       data.decisions = [];
       data.chat = [];
-      event = "Impor · " + report + " · " + findings.length + " temuan";
+      event = "Report imported · " + findings.length + " findings · " + report;
     } else {
-      data.after = findings;
+      data.after = align(data.findings, findings);
       delete data.verification;
       event =
-        "Bandingkan · " +
-        report +
-        " · " +
+        "Follow-up loaded · " +
         compare(data.findings, findings).missing.length +
-        " tidak terlihat";
+        " not seen · " +
+        report;
     }
   } else if (action === "analyze") {
     if (data.decisions.length)
-      throw bad("Impor laporan baru untuk memulai analisis berikutnya.");
+      throw bad("Import a new report before running another analysis.");
     const input = z
       .object({
         goal: z.string().trim().min(1).max(300).optional(),
         maxProposals: z.number().int().min(1).max(20).optional(),
       })
       .parse({ goal: body.goal, maxProposals: body.maxProposals });
-    const goal = input.goal ?? "Prioritaskan risiko rilis";
+    const goal = input.goal ?? "Prioritize release risk";
     const list =
-      goal === "Periksa bukti yang berbeda"
+      goal === "Inspect conflicting evidence"
         ? [...data.findings].sort(
             (a, b) => Number(b.conflict) - Number(a.conflict),
           )
@@ -228,24 +253,26 @@ app.all("/api/:action", async (c) => {
     }).catch(() => {
       throw new HTTPException(503, {
         message:
-          "Analisis gagal. Coba lagi. Keputusan sebelumnya tetap tersimpan.",
+          "The analysis failed. Try again. Earlier decisions are still saved.",
       });
     });
-    event = data.run.mode + " · " + data.run.trace.join(" → ");
+    event =
+      "Analysis by " + data.run.mode + " · " + data.run.trace.join(" → ");
   } else if (action === "verify") {
-    if (!data.after) throw bad("Muat laporan lanjutan terlebih dahulu.");
+    if (!data.after) throw bad("Load a follow-up report first.");
     data.verification = await verifyFixes(data.findings, data.after, c.env, {
       demo: data.demo,
       prior: prior(data),
     }).catch(() => {
-      throw new HTTPException(503, { message: "Verifikasi gagal. Coba lagi." });
+      throw new HTTPException(503, { message: "The fix check failed. Try again." });
     });
     event =
+      "Fix check by " +
       data.verification.mode +
-      " verifikasi · " +
+      " · " +
       data.verification.trace.join(" → ");
   } else if (action === "ask") {
-    if (!c.env.GEMINI_API_KEY) throw bad("Tanya agen memerlukan Gemini.");
+    if (!c.env.GEMINI_API_KEY) throw bad("Agent chat needs a Gemini key.");
     const { question } = z
       .object({ question: z.string().trim().min(1).max(500) })
       .parse({ question: body.question });
@@ -254,10 +281,10 @@ app.all("/api/:action", async (c) => {
       prior: prior(data),
       after: data.after,
     }).catch(() => {
-      throw new HTTPException(503, { message: "Agen tidak menjawab. Coba lagi." });
+      throw new HTTPException(503, { message: "The agent did not answer. Try again." });
     });
     data.chat = [...(data.chat ?? []), message].slice(-20);
-    event = "Tanya agen · " + question.slice(0, 80);
+    event = "Question to the agent · " + question.slice(0, 80);
   } else if (action === "decide") {
     const input = z
       .object({
@@ -286,13 +313,14 @@ app.all("/api/:action", async (c) => {
     }
     data.decisions.push(decision);
     event = [
-      data.report,
-      input.id,
-      input.status,
-      decision.ticket ?? "",
+      input.id +
+        " " +
+        input.status +
+        (decision.ticket ? " as " + decision.ticket : ""),
       input.owner,
       input.action,
       input.check,
+      data.report,
     ].join(" · ");
   } else if (action === "ticket") {
     const ticket = data.tickets.find((t) => t.ticket === body.ticket);
@@ -300,16 +328,32 @@ app.all("/api/:action", async (c) => {
     ticket.done = z.boolean().parse(body.done);
     event =
       ticket.ticket +
-      (ticket.done ? " selesai dikonfirmasi" : " dibuka kembali");
+      (ticket.done ? " confirmed fixed" : " reopened");
   } else throw bad();
   const json = JSON.stringify(data);
   if (new TextEncoder().encode(json).length > 1500000)
-    throw bad("Ruang demo penuh.");
+    throw bad("This workspace is full.");
+  const entry = {
+    prev: row.head ?? genesis,
+    version: version + 1,
+    created: new Date().toISOString(),
+    event,
+    digest: await digest(json),
+  };
   const update = await db
     .prepare(
-      "UPDATE spaces SET data=?,event=?,version=version+1,client=coalesce(?,client) WHERE id=? AND version=?",
+      "UPDATE spaces SET data=?,event=?,changed=?,digest=?,head=?,version=version+1,client=coalesce(?,client) WHERE id=? AND version=?",
     )
-    .bind(json, event, key ? await digest(key) : null, id, version)
+    .bind(
+      json,
+      event,
+      entry.created,
+      entry.digest,
+      await seal(entry),
+      key ? await digest(key) : null,
+      id,
+      version,
+    )
     .run();
   if (!update.meta.changes) throw stale();
   return c.json({ ok: true, key });
@@ -317,9 +361,9 @@ app.all("/api/:action", async (c) => {
 app.onError((e, c) => {
   if (e instanceof HTTPException) return c.json({ error: e.message }, e.status);
   if (e instanceof z.ZodError)
-    return c.json({ error: "Periksa kembali isian." }, 400);
+    return c.json({ error: "Check the fields and try again." }, 400);
   console.error(c.req.method, new URL(c.req.url).pathname, e);
-  return c.json({ error: "Layanan tidak tersedia." }, 500);
+  return c.json({ error: "The service is unavailable." }, 500);
 });
 /** Hapus ruang kedaluwarsa beserta riwayat dan salinan laporannya. */
 export async function purge(

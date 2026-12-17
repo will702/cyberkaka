@@ -18,7 +18,7 @@ export function client() {
       ["localhost", "127.0.0.1"].includes(base.hostname)
     )
   )
-    throw Error("HTTPS wajib");
+    throw Error("HTTPS is required");
   async function call(path: string, body?: object) {
     const response = await fetch(base.origin + "/api/" + path, {
       redirect: "error",

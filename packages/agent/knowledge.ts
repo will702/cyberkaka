@@ -9,35 +9,20 @@ export const categories = [
   "A08",
   "A09",
   "A10",
-  "Lainnya",
+  "Other",
 ] as const;
-const owasp: Record<string, [string, string]> = {
-  A01: ["Broken Access Control", "Kontrol akses rusak"],
-  A02: ["Cryptographic Failures", "Kegagalan kriptografi"],
-  A03: ["Injection", "Injeksi"],
-  A04: ["Insecure Design", "Desain tidak aman"],
-  A05: ["Security Misconfiguration", "Konfigurasi keamanan salah"],
-  A06: [
-    "Vulnerable and Outdated Components",
-    "Komponen rentan dan usang",
-  ],
-  A07: [
-    "Identification and Authentication Failures",
-    "Kegagalan identifikasi dan autentikasi",
-  ],
-  A08: [
-    "Software and Data Integrity Failures",
-    "Kegagalan integritas data dan perangkat lunak",
-  ],
-  A09: [
-    "Security Logging and Monitoring Failures",
-    "Kegagalan pencatatan dan pemantauan keamanan",
-  ],
-  A10: [
-    "Server-Side Request Forgery",
-    "Pemalsuan permintaan sisi server",
-  ],
-  Lainnya: ["Outside OWASP Top 10", "Di luar OWASP Top 10"],
+const owasp: Record<string, string> = {
+  A01: "Broken Access Control",
+  A02: "Cryptographic Failures",
+  A03: "Injection",
+  A04: "Insecure Design",
+  A05: "Security Misconfiguration",
+  A06: "Vulnerable and Outdated Components",
+  A07: "Identification and Authentication Failures",
+  A08: "Software and Data Integrity Failures",
+  A09: "Security Logging and Monitoring Failures",
+  A10: "Server-Side Request Forgery",
+  Other: "Outside OWASP Top 10",
 };
 export const cwes: Record<string, string> = {
   "CWE-20": "Improper Input Validation",
@@ -94,11 +79,11 @@ export const cwes: Record<string, string> = {
   "CWE-1333": "Inefficient Regular Expression Complexity",
   "CWE-1395": "Error Condition Without Action",
 };
-export const category = (code: string) => owasp[code]?.[1] ?? code;
+export const category = (code: string) => owasp[code] ?? code;
 export const knowledge =
   "OWASP categories: " +
   Object.entries(owasp)
-    .map(([code, [name]]) => code + " " + name)
+    .map(([code, name]) => code + " " + name)
     .join("; ") +
   ". CWE IDs: " +
   Object.entries(cwes)

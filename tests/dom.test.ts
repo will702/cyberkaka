@@ -39,24 +39,27 @@ it.skipIf(!process.env.JSDOM_PATH)(
         [...w.document.querySelectorAll("button")]
           .find((b) => b.textContent.includes(text))
           .click();
-      await until("24 entri, 6 temuan unik");
-      click("Jalankan analisis");
-      await until("Tinjau usulan");
-      click("Tinjau usulan");
-      await until("Setujui & buat tiket");
-      click("Setujui & buat tiket");
-      await until("TK-1");
-      click("Tolak");
-      await until("Ditolak");
-      click("Setujui & buat tiket");
-      await until("TK-2");
-      click("Papan tiket");
-      await until("Konfirmasi selesai");
+      const go = async (page: string, text: string) => {
+        w.location.hash = "console/" + page;
+        await until(text);
+      };
+      await until("Every security decision, sealed.");
+      await go("review", "24 report entries grouped into 6 findings");
+      click("Run analysis");
+      await until("3 proposals waiting");
+      click("Approve and open ticket");
+      await until("2 proposals waiting");
+      click("Decline");
+      await until("1 proposal waiting");
+      click("Approve and open ticket");
+      await until("Every proposal is decided");
+      await go("tickets", "2 open tickets");
       expect(w.document.querySelectorAll("article")).toHaveLength(2);
-      click("Perbandingan");
-      await until("Gunakan contoh lanjutan");
-      click("Gunakan contoh lanjutan");
-      await until("Tidak terlihat lagi · 2");
+      await go("compare", "No follow-up report is loaded");
+      click("Use sample follow-up");
+      await until("Not seen any more 2");
+      click("Check fixes");
+      await until("Advice only");
       console.log(
         "Synthetic DOM workflow ms",
         Math.round(performance.now() - start),

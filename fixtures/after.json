@@ -11,7 +11,7 @@
         {
           "ruleId": "DATA-03",
           "message": {
-            "text": "Masa simpan data belum ditentukan"
+            "text": "Order data has no retention period"
           },
           "level": "warning",
           "locations": [
@@ -33,7 +33,7 @@
         {
           "ruleId": "DOC-04",
           "message": {
-            "text": "Pemilik layanan belum tercatat"
+            "text": "Service owner is not recorded"
           },
           "level": "note",
           "locations": [
@@ -55,7 +55,7 @@
         {
           "ruleId": "TEST-05",
           "message": {
-            "text": "Dokumentasi pengujian belum lengkap"
+            "text": "Test documentation is incomplete"
           },
           "level": "note",
           "locations": [
@@ -77,7 +77,7 @@
         {
           "ruleId": "CFG-06",
           "message": {
-            "text": "Konfigurasi cadangan perlu ditinjau"
+            "text": "Backup configuration needs review"
           },
           "level": "note",
           "locations": [
@@ -99,7 +99,7 @@
         {
           "ruleId": "LOG-07",
           "message": {
-            "text": "Kebijakan retensi log belum ditinjau"
+            "text": "Log retention policy has not been reviewed"
           },
           "level": "warning",
           "locations": [

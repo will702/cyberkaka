@@ -22,5 +22,5 @@ export type State = {
 export type View = State & {
   version: number;
   ai: boolean;
-  history: { event: string; created: string }[];
+  history: { version: number; event: string; created: string; hash: string | null }[];
 };
