@@ -16,6 +16,7 @@ import type { State, Decision } from "../../packages/shared/state.ts";
 import { allowed } from "../../packages/policy/index.ts";
 import { sha256 as digest } from "../../packages/shared/seal.ts";
 import { account, actor, guestCookie, locate, type Space } from "./account.ts";
+import { jobs } from "./jobs.ts";
 import { change, createSpace, erase, leased, sample } from "./space.ts";
 import { checkpoint, latest, publishes, type Publishing } from "./checkpoint.ts";
 import { choose, connect, disconnect, forget, type Settings } from "./engine.ts";
@@ -126,6 +127,7 @@ app.post("/api/session", async (c) => {
   return c.json({ ok: true });
 });
 app.route("/api/account", account);
+app.route("/api/jobs", jobs);
 app.all("/api/:action", async (c) => {
   const action = c.req.param("action"),
     auth = c.req.header("authorization");

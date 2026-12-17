@@ -6,12 +6,36 @@ const work = ["state", "proof", "import", "compare", "analyze", "verify"];
 const own = [...work, "ask", "decide", "ticket", "key", "connect", "disconnect", "probe"];
 const rules: Record<Actor, ReadonlySet<string>> = {
   owner: new Set([...own, "register"]),
-  account: new Set([...own, "passkey", "open", "create", "remove", "save-key"]),
+  account: new Set([...own, "passkey", "open", "create", "remove", "save-key", "jobs", "cancel", "approve"]),
   client: new Set(work),
   "agent:triage": new Set([...read, "propose", "defer", "finish"]),
   "agent:verify": new Set([...read, "compare_reports", "verify"]),
   "agent:ask": new Set([...read, "compare_reports", "answer"]),
 };
+/** What a step of a job needs before it runs. `confirm` also asks to type the target's name. */
+export type Gate = "auto" | "approve" | "confirm";
+const gates = new Map<string, Gate>([
+  ["read", "auto"],
+  ["test", "auto"],
+  ["scan", "auto"],
+  ["edit", "auto"],
+  ["commit", "auto"],
+  ["check-site", "auto"],
+  ["push", "approve"],
+  ["open-pr", "approve"],
+  ["merge", "approve"],
+  ["deploy", "approve"],
+  ["change-infrastructure", "approve"],
+  ["delete-data", "confirm"],
+  ["rotate-secret", "confirm"],
+  ["change-iam", "confirm"],
+  ["change-dns", "confirm"],
+]);
+export function gate(action: string): Gate {
+  const found = gates.get(action);
+  if (!found) throw Error("not allowed: " + action.slice(0, 40));
+  return found;
+}
 /** Actions that also need the passkey used within the last few minutes. */
 const recent = new Set(["passkey", "remove", "save-key"]);
 export const needsRecent = (action: string) => recent.has(action);

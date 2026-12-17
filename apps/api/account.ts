@@ -33,7 +33,7 @@ const most = 20;
 const refuse = (message: string, status: 400 | 401 | 403 | 409 = 400) =>
   new HTTPException(status, { message });
 /** Passkeys belong to one site, so the server must be told which one it is. */
-const site = (c: C) => {
+export const site = (c: C) => {
   const on = (c.env.XENON_FEATURES ?? "").split(",").some((v) => v.trim() === "accounts");
   const origin = c.env.XENON_ORIGIN;
   return on && origin && new URL(c.req.url).origin === origin
@@ -104,10 +104,39 @@ async function redeem(c: C, kind: string, response: { response: { clientDataJSON
   if (!found) throw refuse("That passkey request has expired. Try again.");
   return { ...found, value: value as string };
 }
-const signed = z.looseObject({
+export const signed = z.looseObject({
   id: z.string().max(1400),
   response: z.looseObject({ clientDataJSON: z.string().max(8000) }),
 });
+/** Verify a passkey's signature over `challenge`. */
+export async function check(
+  c: C,
+  here: { origin: string; rp: string },
+  response: z.infer<typeof signed>,
+  challenge: string,
+) {
+  const known = await c.env.DB.prepare("SELECT * FROM passkeys WHERE id=?")
+    .bind(response.id)
+    .first<{ id: string; user: string; key: string; counter: number }>();
+  const result =
+    known &&
+    (await verifyAuthenticationResponse({
+      response: response as never,
+      expectedChallenge: challenge,
+      expectedOrigin: here.origin,
+      expectedRPID: here.rp,
+      requireUserVerification: true,
+      credential: { id: known.id, publicKey: toBytes(known.key), counter: known.counter },
+    }).catch(() => undefined));
+  if (!known || !result?.verified) throw refuse("That passkey was not accepted.", 401);
+  const { newCounter } = result.authenticationInfo;
+  const count = c.env.DB.prepare("UPDATE passkeys SET counter=? WHERE id=? AND counter<=?").bind(
+    newCounter,
+    known.id,
+    newCounter,
+  );
+  return { known, count };
+}
 /** A new session, replacing the one in this browser. */
 async function session(c: C, user: string, space: string) {
   const token = crypto.randomUUID() + crypto.randomUUID(),
@@ -169,21 +198,7 @@ account.post("/:step", async (c) => {
   if (step === "signin") {
     const response = signed.parse(body);
     const { value } = await redeem(c, "signin", response);
-    const known = await db
-      .prepare("SELECT * FROM passkeys WHERE id=?")
-      .bind(response.id)
-      .first<{ id: string; user: string; key: string; counter: number }>();
-    const result =
-      known &&
-      (await verifyAuthenticationResponse({
-        response: response as never,
-        expectedChallenge: value,
-        expectedOrigin: here.origin,
-        expectedRPID: here.rp,
-        requireUserVerification: true,
-        credential: { id: known.id, publicKey: toBytes(known.key), counter: known.counter },
-      }).catch(() => undefined));
-    if (!known || !result?.verified) throw refuse("That passkey was not accepted.", 401);
+    const { known, count } = await check(c, here, response, value);
     const same = found?.session?.user === known.user ? found.row.id : undefined;
     let space =
       same ??
@@ -196,9 +211,7 @@ account.post("/:step", async (c) => {
     space ??= await createSpace(db, await sample(), forever, known.user);
     const next = await session(c, known.user, space);
     await db.batch([
-      db
-        .prepare("UPDATE passkeys SET counter=? WHERE id=? AND counter<=?")
-        .bind(result.authenticationInfo.newCounter, known.id, result.authenticationInfo.newCounter),
+      count,
       ...next.statements,
     ]);
     next.commit();
