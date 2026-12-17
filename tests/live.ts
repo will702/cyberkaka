@@ -24,6 +24,11 @@ try {
   await click("Menu");
   await click("Tinjauan rilis");
   assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
+  await click("Menu");
+  await click("Tanya agen");
+  await page.getByText("Tanya agen tentang laporan aktif").waitFor();
+  assert.equal(await page.getByRole("button", { name: "Tanya", exact: true }).first().isDisabled(), true);
+  assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
   console.log("Browser workflow OK");
 } finally {
   await browser.close();
