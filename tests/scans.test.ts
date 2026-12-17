@@ -132,7 +132,7 @@ it("converts Semgrep, Trivy and npm audit output into CyberKaka SARIF", async ()
 });
 it("skips scanners that are not installed and reports failures without a shell", () => {
   expect(() => scan("semgrep", ".")).toThrow(
-    process.env.SEMGREP_INSTALLED ? /gagal/ : /tidak terpasang/,
+    process.env.SEMGREP_INSTALLED ? /failed/ : /is not installed/,
   );
   const missing = spawnSync(
     process.execPath,
@@ -140,10 +140,10 @@ it("skips scanners that are not installed and reports failures without a shell",
     { encoding: "utf8" },
   );
   expect(missing.status).toBe(1);
-  expect(missing.stderr).toContain("Pemindai tidak dikenal: tidak-ada");
+  expect(missing.stderr).toContain("Unknown scanner: tidak-ada");
   const usage = spawnSync(process.execPath, ["apps/cli/main.ts", "salah"], {
     encoding: "utf8",
   });
-  expect(usage.stderr).toContain("analyze [tujuan] [--max n]");
+  expect(usage.stderr).toContain("analyze [goal] [--max n]");
   expect(usage.stderr).toContain("scan [--target dir]");
 });

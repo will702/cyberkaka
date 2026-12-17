@@ -56,15 +56,15 @@ async function main() {
     const runs: Run[] = [];
     for (const name of names.length ? names : (Object.keys(scanners) as Scanner[])) {
       if (!Object.hasOwn(scanners, name))
-        throw Error("Pemindai tidak dikenal: " + name);
+        throw Error("Unknown scanner: " + name);
       try {
         runs.push(scan(name, target));
       } catch (e) {
         if (names.length) throw e;
-        process.stderr.write(name + " dilewati: " + (e as Error).message + "\n");
+        process.stderr.write(name + " skipped: " + (e as Error).message + "\n");
       }
     }
-    if (!runs.length) throw Error("Tidak ada pemindai yang tersedia.");
+    if (!runs.length) throw Error("No scanner is available.");
     const { report, dropped } = toSarif(runs);
     await parse(report);
     const output = "scan-" + Date.now() + ".sarif";
@@ -93,7 +93,7 @@ async function main() {
   if (cmd === "findings" || cmd === "tickets")
     return (await client().state())[cmd];
   throw Error(
-    "cyberkaka login | import file | analyze [tujuan] [--max n] | verify | scan [--target dir] [--import|--follow-up] [semgrep|trivy|npm-audit…] | findings | tickets | compare before after",
+    "cyberkaka login | import file | analyze [goal] [--max n] | verify | scan [--target dir] [--import|--follow-up] [semgrep|trivy|npm-audit…] | findings | tickets | compare before after",
   );
 }
 main()

@@ -162,7 +162,7 @@ export function scan(name: Scanner, target = "."): Run {
   try {
     run(["--version"]);
   } catch {
-    throw Error(name + " tidak terpasang atau tidak dapat dijalankan.");
+    throw Error(name + " is not installed or cannot be run.");
   }
   let out: string;
   try {
@@ -171,7 +171,7 @@ export function scan(name: Scanner, target = "."): Run {
     const err = e as { status?: number; stdout?: string };
     // npm audit exits with status 1 whenever it finds vulnerabilities.
     if (name !== "npm-audit" || err.status !== 1 || !err.stdout)
-      throw Error(name + " gagal dijalankan dengan kode " + (err.status ?? "?") + ".");
+      throw Error(name + " failed with exit code " + (err.status ?? "?") + ".");
     out = err.stdout;
   }
   return s.convert(out);

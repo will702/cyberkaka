@@ -68,7 +68,7 @@ it("drives triage over MCP but cannot approve", async () => {
       goal: "Fokus data pelanggan",
       maxProposals: 2,
     });
-    expect(run).toMatchObject({ mode: "Aturan lokal", goal: "Fokus data pelanggan" });
+    expect(run).toMatchObject({ mode: "Local rules", goal: "Fokus data pelanggan" });
     expect(run.drafts).toHaveLength(2);
     expect((await data("get_proposals")).proposals.map((p: { status: string }) => p.status)).toEqual([
       "pending",

@@ -1,0 +1,56 @@
+export type Entry = {
+  version: number;
+  created: string;
+  event: string;
+  prev: string | null;
+  digest: string | null;
+  hash: string | null;
+};
+export const genesis = "0".repeat(64);
+export async function sha256(s: string) {
+  const bytes = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(s),
+  );
+  return Array.from(new Uint8Array(bytes), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
+}
+export const seal = (e: Omit<Entry, "hash">) =>
+  sha256(JSON.stringify([e.prev, e.version, e.created, e.event, e.digest]));
+export type Check = {
+  ok: boolean;
+  sealed: number;
+  unsealed: number;
+  broken?: number;
+  reason?: string;
+};
+/** Recompute a log, oldest entry first. `state` is the exact stored workspace text. */
+export async function verifyChain(
+  entries: Entry[],
+  state?: string,
+): Promise<Check> {
+  const start = entries.findIndex((e) => e.hash);
+  const unsealed = start < 0 ? entries.length : start;
+  const result = { sealed: 0, unsealed };
+  const fail = (broken: number, reason: string): Check => ({
+    ...result,
+    ok: false,
+    broken,
+    reason,
+  });
+  let last: Entry | undefined;
+  for (const e of entries.slice(unsealed)) {
+    if (e.prev !== (last?.hash ?? genesis))
+      return fail(e.version, "It does not link to the entry before it.");
+    if (last && e.version !== last.version + 1)
+      return fail(e.version, "An entry before it is missing.");
+    if (e.hash !== (await seal(e)))
+      return fail(e.version, "Its content no longer matches its hash.");
+    result.sealed++;
+    last = e;
+  }
+  if (last && state !== undefined && last.digest !== (await sha256(state)))
+    return fail(last.version, "The workspace changed without a log entry.");
+  return { ...result, ok: result.sealed > 0 };
+}

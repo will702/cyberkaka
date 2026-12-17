@@ -51,7 +51,7 @@ export function clean(s: string) {
   return s
     .replace(
       /(?:bearer\s+|(?:password|secret|token|api[_-]?key)\s*[:=]\s*)\S+|[\w.+-]+@[\w.-]+|[\w-]{28,}/gi,
-      "[disamarkan]",
+      "[redacted]",
     )
     .replace(/[\x00-\x1f\u202a-\u202e]/g, " ")
     .slice(0, 180);
@@ -109,6 +109,12 @@ export async function parse(input: unknown) {
   return [...groups.values()].sort(
     (a, b) => levels.indexOf(a.level) - levels.indexOf(b.level),
   );
+}
+/** Give a follow-up the baseline's IDs, and unused numbers to new findings. */
+export function align(before: Finding[], after: Finding[]): Finding[] {
+  const known = new Map(before.map((f) => [f.key, f.id]));
+  let next = Math.max(100, ...before.map((f) => Number(f.id.slice(3))));
+  return after.map((f) => ({ ...f, id: known.get(f.key) ?? "CK-" + ++next }));
 }
 export function compare(before: Finding[], after: Finding[]) {
   const old = new Set(before.map((f) => f.key)),

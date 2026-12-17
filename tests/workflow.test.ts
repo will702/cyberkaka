@@ -52,7 +52,7 @@ it("isolates sessions, requires human decisions and resists repeated approvals",
   const review = await state();
   expect(review.tickets).toHaveLength(2);
   expect(review.tickets.every((t) => !t.done)).toBe(true);
-  expect(review.history).toHaveLength(7);
+  expect(review.history).toHaveLength(8);
   expect(review.after).toHaveLength(5);
   await web("ticket", { version: 7, ticket: "TK-1", done: true });
   expect((await state()).tickets[0].done).toBe(true);
@@ -93,7 +93,7 @@ const proposal = (id: string, extra: object = {}) => ({
   why: "Data pelanggan terekspos",
   category: "A09",
   cwe: "CWE-532",
-  confidence: "tinggi",
+  confidence: "high",
   ...extra,
 });
 const ids = ["CK-101", "CK-102", "CK-103", "CK-104", "CK-105", "CK-106"];
@@ -124,7 +124,8 @@ it("discloses only requested sanitized evidence and never decides", async () => 
     expect(bodies[0]).not.toContain("payment.ts");
     expect(bodies[1]).not.toContain("payment.ts");
     expect(bodies[1]).toContain("log pembayaran");
-    expect(bodies[2]).toContain("payment.ts");
+    expect(bodies[2]).toContain("file-01.ts");
+    for (const f of findings) expect(bodies.join()).not.toContain(f.path);
     expect(bodies.join()).not.toContain("rahasia");
     expect(bodies.join()).not.toContain("runs[0]");
     expect(refusals()).toEqual([]);
@@ -135,7 +136,7 @@ it("discloses only requested sanitized evidence and never decides", async () => 
       owner: "Backend",
       category: "A09",
       cwe: "CWE-532",
-      confidence: "tinggi",
+      confidence: "high",
     });
     expect(run.deferred.map((d) => d.id)).toEqual(ids.slice(3));
     expect(run.summary).toBe("Dua aliran berisiko");
@@ -281,11 +282,11 @@ it("accepts a free-text goal and honours the proposal limit", async () => {
   const { run } = (await (await web("state")).json()) as View;
   expect(run).toMatchObject({
     goal: "Fokus pada data pelanggan",
-    mode: "Aturan lokal",
+    mode: "Local rules",
     deferred: [],
   });
   expect(run!.drafts).toHaveLength(5);
-  expect(run!.summary).toContain("5 temuan");
+  expect(run!.summary).toContain("5 findings");
 });
 it("feeds earlier human decisions back and leaves every decision to the web", async () => {
   const web = harness({ GEMINI_API_KEY: "fake" }).browser();
@@ -384,19 +385,19 @@ it("refuses verdicts outside their comparison section or without evidence", asyn
     [
       {
         name: "verify",
-        args: { items: [verdict("CK-103", "kemungkinan_diperbaiki")] },
+        args: { items: [verdict("CK-103", "likely_fixed")] },
       },
     ],
     [
       {
         name: "verify",
-        args: { items: [verdict(added.id, "kemungkinan_diperbaiki")] },
+        args: { items: [verdict(added.id, "likely_fixed")] },
       },
     ],
     [
       {
         name: "verify",
-        args: { items: [verdict("CK-102", "perlu_pindai_ulang")] },
+        args: { items: [verdict("CK-102", "needs_rescan")] },
       },
     ],
     [
@@ -404,8 +405,8 @@ it("refuses verdicts outside their comparison section or without evidence", asyn
         name: "verify",
         args: {
           items: [
-            verdict("CK-101", "perlu_pindai_ulang"),
-            verdict(added.id, "temuan_baru"),
+            verdict("CK-101", "needs_rescan"),
+            verdict(added.id, "new_finding"),
           ],
           summary: "Satu temuan baru",
         },
@@ -423,8 +424,8 @@ it("refuses verdicts outside their comparison section or without evidence", asyn
       '"error":"unverified: call evidence for CK-102"',
     ]);
     expect(result.items.map((i) => i.verdict)).toEqual([
-      "perlu_pindai_ulang",
-      "temuan_baru",
+      "needs_rescan",
+      "new_finding",
     ]);
     expect(result.items[1]).toMatchObject({
       id: added.id,
@@ -477,12 +478,12 @@ it("verifies fixes from evidence without touching ticket status", async () => {
             items: [
               ...ids.map((id, i) => ({
                 id,
-                verdict: i < 2 ? "perlu_pindai_ulang" : "masih_terlihat",
+                verdict: i < 2 ? "needs_rescan" : "still_present",
                 note: "Belum cukup bukti",
               })),
               {
-                id: "CK-105",
-                verdict: "temuan_baru",
+                id: "CK-107",
+                verdict: "new_finding",
                 note: "Belum ada di dasar",
               },
             ],
@@ -502,15 +503,16 @@ it("verifies fixes from evidence without touching ticket status", async () => {
     expect(verification!.items).toHaveLength(7);
     expect(verification!.items[0]).toMatchObject({
       id: "CK-101",
-      verdict: "perlu_pindai_ulang",
+      verdict: "needs_rescan",
       ticket: "TK-1",
     });
     expect(verification!.items[1].ticket).toBe("TK-2");
     expect(verification!.items.filter((i) => i.ticket)).toHaveLength(2);
     expect(bodies[0]).not.toContain("payment.ts");
-    expect(bodies[1]).toContain("payment.ts");
+    expect(bodies[1]).toContain("file-01.ts");
+    expect(bodies[1]).not.toContain("payment.ts");
     expect(state.tickets.map((t) => t.done)).toEqual([false, false]);
-    expect(state.history[0].event).toContain("Gemini verifikasi · compare_reports");
+    expect(state.history[0].event).toContain("Gemini fix check · compare_reports");
     await web("compare", { version: 5, demo: true });
     expect(
       ((await (await web("state")).json()) as View).verification,
@@ -523,16 +525,16 @@ it("verifies fixes from evidence without touching ticket status", async () => {
   await local("compare", { version: 0, demo: true });
   expect((await local("verify", { version: 1 })).status).toBe(200);
   const { verification, tickets } = (await (await local("state")).json()) as View;
-  expect(verification!.mode).toBe("Aturan lokal");
+  expect(verification!.mode).toBe("Local rules");
   expect(verification!.items.map((i) => i.verdict).sort()).toEqual(
     [
-      "masih_terlihat",
-      "masih_terlihat",
-      "masih_terlihat",
-      "masih_terlihat",
-      "perlu_pindai_ulang",
-      "perlu_pindai_ulang",
-      "temuan_baru",
+      "still_present",
+      "still_present",
+      "still_present",
+      "still_present",
+      "needs_rescan",
+      "needs_rescan",
+      "new_finding",
     ].sort(),
   );
   expect(verification!.items.every((i) => i.ticket === undefined)).toBe(true);
@@ -606,7 +608,8 @@ it("answers only with checked citations and carries the conversation", async () 
     expect(bodies[0]).toContain("Apa temuan terparah?");
     expect(bodies[0]).toContain("Mana yang berisiko?");
     expect(bodies[0]).not.toContain("payment.ts");
-    expect(bodies[1]).toContain("payment.ts");
+    expect(bodies[1]).toContain("file-01.ts");
+    expect(bodies.join()).not.toContain("payment.ts");
     expect(bodies.join()).toContain("never approve");
     expect(refusals()).toEqual([
       '"error":"unverified: call evidence for CK-103"',
@@ -664,7 +667,7 @@ it("keeps chat on the web and clears it with the report", async () => {
       question: "Apa risiko CK-101?",
       cites: ["CK-101"],
     });
-    expect(state.history[0].event).toBe("Tanya agen · Apa risiko CK-101?");
+    expect(state.history[0].event).toBe("Question · Apa risiko CK-101?");
     await web("import", { version: 2, report: before });
     state = (await (await web("state")).json()) as View;
     expect(state.chat).toEqual([]);
