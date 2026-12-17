@@ -65,6 +65,23 @@ const secrets = new RegExp(
 );
 /** Remove what looks like a secret or an email. It works by pattern, so it can miss. */
 export const redact = (s: string) => s.replace(secrets, "[redacted]");
+/** For source code, where long names and `token = read()` are normal: only what is a secret by itself. */
+const inCode = new RegExp(
+  [
+    /-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*-----|$)/,
+    /(?<=\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@:"'`]*:[^\s/@"'`]+(?=@)/, // credentials in a URL
+    /\beyJ[\w-]{10,}\.[\w-]{10,}(?:\.[\w-]*)?/, // JWT
+    /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/,
+    /\b(?:sk|rk|pk|gh[a-z]|github_pat|glpat|xox[a-z])[-_][\w-]{16,}/,
+    /(?<=(?:password|passwd|secret|token|api[_-]?key)\w*["']?\s*[:=]\s*)(["'`])(?!\s)[^"'`\n$]{8,}\1/,
+    /(?<=^[A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY)[A-Z0-9_]*=)[^\s"'`$]{8,}/, // .env
+  ]
+    .map((r) => r.source)
+    .join("|"),
+  "gim",
+);
+export const hidden = "[hidden by Xenon]";
+export const redactCode = (s: string) => s.replace(inCode, hidden);
 export function clean(s: string) {
   const out = redact(s).replace(/[\x00-\x1f\u202a-\u202e]/g, " ");
   // Cut between words, so half a path or secret never survives.

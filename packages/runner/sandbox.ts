@@ -36,8 +36,11 @@ export type Result = {
   /** Why it was stopped, if it did not end by itself. */
   stopped?: "time" | "memory" | "cancelled";
 };
+export const proxyImage = "node:24-slim";
 const user = "65532";
 const label = "xenon.sandbox";
+/** Names carry no time, so every object says when its sandbox was opened. */
+const since = "xenon.since";
 const docker = (args: string[], o?: Options) => exec("docker", args, o);
 async function must(args: string[], o?: Options) {
   const r = await docker(args, o);
@@ -54,11 +57,12 @@ export async function available(): Promise<string | undefined> {
     return "Docker is not installed or not answering.";
   }
 }
+const tags = (id: string) => ["--label", label + "=" + id, "--label", since + "=" + Date.now()];
 /** The same cage for every container, including the trusted ones. */
 const cage = (id: string, l: Limits) => [
   "--rm",
   "--init",
-  "--label", label + "=" + id,
+  ...tags(id),
   "--read-only",
   "--user", user + ":" + user,
   "--cap-drop", "ALL",
@@ -90,6 +94,11 @@ const image = (name: string) => {
   if (!/^[a-z0-9][\w./:@-]{0,200}$/i.test(name)) throw Error("That image name is not valid.");
   return name;
 };
+/** Offline is fine when the image is already here. */
+export async function pull(name: string) {
+  if (!(await docker(["image", "inspect", image(name)])).code) return;
+  await must(["pull", "-q", "--", name], { ms: 20 * 60000 });
+}
 export type Command = {
   command: string[];
   /** Another image, for a scanner. */
@@ -102,6 +111,8 @@ export type Command = {
   /** Keep only this output, without the error stream. For tools that print a report. */
   report?: boolean;
   readOnly?: boolean;
+  /** Where in the workspace to run it. */
+  folder?: string;
 };
 export async function openSandbox(base: string, limits: Partial<Limits> = {}) {
   const l = { ...defaults, ...limits };
@@ -122,12 +133,9 @@ export async function openSandbox(base: string, limits: Partial<Limits> = {}) {
     await docker(["volume", "rm", "-f", volume]);
   };
   try {
-    await must(["pull", "-q", "--", base], { ms: 10 * 60000 }).catch(async (e) => {
-      // Offline is fine when the image is already here.
-      if ((await docker(["image", "inspect", base])).code) throw e;
-    });
+    for (const name of new Set([base, proxyImage])) await pull(name);
     await must([
-      "volume", "create", "--label", label + "=" + id, "--driver", "local",
+      "volume", "create", ...tags(id), "--driver", "local",
       "--opt", "type=tmpfs", "--opt", "device=tmpfs",
       "--opt", `o=size=${l.disk}m,uid=${user},gid=${user},mode=0700,nosuid,nodev`,
       volume,
@@ -149,7 +157,7 @@ export async function openSandbox(base: string, limits: Partial<Limits> = {}) {
       throw Error("That list of hosts is not valid.");
     const name = keeper.replace("-keeper", "-proxy");
     await must([
-      "network", "create", "--internal", "--label", label + "=" + id,
+      "network", "create", "--internal", ...tags(id),
       "--opt", "com.docker.network.bridge.gateway_mode_ipv4=isolated", volume,
     ]);
     const close = async () => {
@@ -184,6 +192,9 @@ export async function openSandbox(base: string, limits: Partial<Limits> = {}) {
         input: content,
       });
     },
+    async remove(path: string) {
+      await inside(["rm", "-f", "--", "./" + safePath(path)]);
+    },
     async run(c: Command): Promise<Result> {
       if (!c.command.length) throw Error("There is no command.");
       const name = volume + "-" + crypto.randomUUID().slice(0, 8);
@@ -206,7 +217,8 @@ export async function openSandbox(base: string, limits: Partial<Limits> = {}) {
           [
             "run", "--name", name, ...cage(id, l),
             "--network", c.network ? volume : "none",
-            "-v", mount + (c.readOnly ? ",ro" : ""), "-w", "/work",
+            "-v", mount + (c.readOnly ? ",ro" : ""),
+            "-w", c.folder ? "/work/" + safePath(c.folder) : "/work",
             ...Object.entries(env).flatMap(([k, v]) => ["-e", k + "=" + v]),
             "--entrypoint", args[0], image(c.image ?? base), ...args.slice(1),
           ],
@@ -236,22 +248,26 @@ export async function openSandbox(base: string, limits: Partial<Limits> = {}) {
   };
 }
 export type Sandbox = Awaited<ReturnType<typeof openSandbox>>;
-const proxyImage = "node:24-slim";
-/** Remove what a killed runner left behind. Keepers end on their own, so only
- * sandboxes without a running keeper are touched. */
-export async function tidy() {
+/**
+ * Remove what a killed runner left behind. Keepers end on their own, so only
+ * sandboxes without a running keeper are touched, and not while one may be starting.
+ */
+export async function tidy(age = 30 * 60000) {
   const list = async (args: string[]) =>
-    (await docker(args)).out.toString().split("\n").filter(Boolean);
+    (await docker([...args, "--filter", "label=" + label, "--format", `{{.Label "${since}"}} {{.Name${args[0] === "ps" ? "s" : ""}}}`])).out
+      .toString()
+      .split("\n")
+      .flatMap((line) => {
+        const [time, name = ""] = line.split(" ");
+        const box = /^xenon-[0-9a-f-]{36}/.exec(name)?.[0];
+        return box ? [{ name, box, old: Date.now() - Number(time) >= age }] : [];
+      });
+  const boxes = await list(["ps", "-a"]);
   const alive = new Set(
-    (await list(["ps", "--filter", "label=" + label, "--format", "{{.Names}}"]))
-      .filter((n) => n.endsWith("-keeper"))
-      .map((n) => n.replace(/-keeper$/, "")),
+    (await list(["ps"])).filter((b) => b.name.endsWith("-keeper")).map((b) => b.box),
   );
-  const ours = (n: string) => /^xenon-[0-9a-f-]{36}/.exec(n)?.[0];
-  const gone = (n: string) => !!ours(n) && !alive.has(ours(n)!);
-  const boxes = await list(["ps", "-a", "--filter", "label=" + label, "--format", "{{.Names}}"]);
-  for (const n of boxes.filter(gone)) await docker(["rm", "-f", n]);
+  const gone = (b: { box: string; old: boolean }) => b.old && !alive.has(b.box);
+  for (const b of boxes.filter(gone)) await docker(["rm", "-f", b.name]);
   for (const kind of ["network", "volume"])
-    for (const n of (await list([kind, "ls", "--filter", "label=" + label, "--format", "{{.Name}}"])).filter(gone))
-      await docker([kind, "rm", n]);
+    for (const b of (await list([kind, "ls"])).filter(gone)) await docker([kind, "rm", b.name]);
 }

@@ -3,8 +3,8 @@ import { createServer } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { available, openSandbox, safePath, tidy, type Sandbox } from "../packages/runner/sandbox.ts";
 const problem = await available();
-const ours = () =>
-  execFileSync("docker", ["ps", "-aq", "--filter", "label=xenon.sandbox"], { encoding: "utf8" }).trim();
+const ours = (id: string) =>
+  execFileSync("docker", ["ps", "-aq", "--filter", "label=xenon.sandbox=" + id], { encoding: "utf8" }).trim();
 it("accepts only plain paths inside the workspace", () => {
   expect(safePath("src/a b.ts")).toBe("src/a b.ts");
   for (const p of ["", "/etc/passwd", "../x", "a/../../x", "a//b", "./a", ".git/config", "a/.GIT/hooks/x", ".git./x", ".git /x", "a\\b", "c:x", "a\nb", "a\0"])
@@ -28,7 +28,7 @@ describe.skipIf(problem)("sandbox", { timeout: 120000 }, () => {
   }, 300000);
   afterAll(async () => {
     await box?.close();
-    expect(ours()).toBe("");
+    expect(ours(box.id)).toBe("");
   }, 60000);
   it("gives code no credentials, host files, privileges or Docker socket", async () => {
     const { output } = await sh(
@@ -110,8 +110,11 @@ for(const h of ["1.1.1.1","host.docker.internal","192.168.65.254",gw])console.lo
   it("clears up after a runner that was killed", async () => {
     const other = await openSandbox("node:24-slim", { life: 1000 });
     await new Promise((done) => setTimeout(done, 2500));
-    await tidy();
     const left = (kind: string) => execFileSync("docker", [kind, "ls", "-q", "--filter", "label=xenon.sandbox"], { encoding: "utf8" });
+    // It may still be starting, as far as anyone can tell.
+    await tidy();
+    expect(left("volume")).toContain(other.id);
+    await tidy(1000);
     expect(left("volume")).not.toContain(other.id);
     // The one still in use is left alone.
     expect(left("volume")).toContain(box.id);

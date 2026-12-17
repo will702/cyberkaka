@@ -109,7 +109,8 @@ export async function openRepo(dir: string, source: string, o: { token?: string 
         base,
         tree: () => tree,
         /** Every file, as a tar stream for the sandbox. */
-        tar: () => git(["archive", "--format=tar", tree], { max: 1 << 30 }),
+        tar: (prefix = "", paths: string[] = []) =>
+          git(["archive", "--format=tar", "--prefix=" + prefix, tree, "--", ...paths], { max: 1 << 30 }),
         async list(under = "") {
           const path = under ? [":(literal)" + safePath(under)] : [];
           return (await git(["ls-tree", "-r", "-z", "--name-only", tree, "--", ...path]))
