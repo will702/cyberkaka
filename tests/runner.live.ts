@@ -42,7 +42,7 @@ const start = (file: string, args: string[], extra: object = {}) => {
   for (const s of [child.stdout, child.stderr]) s.on("data", (b) => (out.text += b));
   return { child, out };
 };
-const server = start("apps/server/main.ts", [], { PORT: "8823", DATA_DIR: join(top, "data"), RATE_LIMIT: "500", XENON_FEATURES: "accounts,jobs", XENON_ORIGIN: url });
+const server = start("apps/server/main.ts", [], { PORT: "8823", DATA_DIR: join(top, "data"), RATE_LIMIT: "500", XENON_FEATURES: "accounts,jobs,sites", XENON_ORIGIN: url });
 const browser = await chromium.launch();
 const mcp = new Client({ name: "live", version: "1" });
 let runner: ReturnType<typeof start> | undefined;
@@ -148,6 +148,29 @@ try {
   await page.getByText("Remaining risk: None known").waitFor();
   if (process.env.SHOTS) await page.locator("section", { has: page.locator("#runner-title") }).screenshot({ path: join(process.env.SHOTS, "fixes.png") });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  // The sites screen. The runner's part is played here, because there is no public site to visit.
+  await page.getByLabel("Host name of the site").fill("shop.example.com");
+  await page.getByRole("button", { name: "Add and allow checks" }).click();
+  await page.getByText("shop.example.com · Not proven yet").waitFor();
+  await page.getByText(/^xenon-site=[0-9a-f-]{36}$/).waitFor();
+  const asRunner = async (step: string, body: object) => {
+    const { key } = JSON.parse(readFileSync(join(home, "runner.json"), "utf8"));
+    const res = await fetch(url + "/api/runner/" + step, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + key }, body: JSON.stringify({ host: "shop.example.com", ...body }) });
+    assert.equal(res.status, 200, await res.text());
+  };
+  await asRunner("site-proof", { how: "DNS" });
+  await asRunner("site-report", { live: commit, results: [{ check: "Certificate", ok: true, detail: "Trusted, and valid for 60 more days." }, { check: "Cookies", ok: false, detail: "id lacks Secure" }, { check: "Known-vulnerable libraries", ok: null, detail: "No library names its version here, so nothing could be looked up." }] });
+  await page.getByText("shop.example.com · 1 problem").click({ timeout: 15000 });
+  await page.getByText("Problem · Cookies: id lacks Secure").waitFor();
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "overflow at " + width);
+    if (process.env.SHOTS) await page.locator("section", { has: page.locator("#runner-title") }).screenshot({ path: join(process.env.SHOTS, `sites-${width}.png`) });
+  }
+  await page.getByRole("button", { name: "Stop checks" }).click();
+  await page.getByText("shop.example.com · Stopped").waitFor();
+  await page.getByRole("button", { name: "Remove shop.example.com" }).click();
+  await page.getByText("shop.example.com · Stopped").waitFor({ state: "detached" });
   await page.getByRole("button", { name: "Revoke laptop" }).click();
   await wait("revoked runner stops", () => runner!.child.exitCode !== null);
   assert.deepEqual(problems, []);

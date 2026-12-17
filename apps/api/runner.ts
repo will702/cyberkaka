@@ -132,10 +132,12 @@ runner.post("/:step", async (c) => {
       .all();
     return c.json({ steps: results });
   }
-  const log = async (event: string, evidence: string, then: D1PreparedStatement[]) => {
+  const log = async (event: string, evidence: string, then: D1PreparedStatement[], known?: () => Promise<unknown>) => {
     // Other writers may be quicker. The runner only adds facts, so trying again is safe.
     for (let i = 0; i < 5; i++) {
       const row = (await db.prepare("SELECT * FROM spaces WHERE id=?").bind(me.space).first<Space>())!;
+      // Asked after reading the version, so two runs cannot both add the same fact.
+      if (known && (await known())) return;
       const [done] = await db.batch([
         await change(db, row, { json: row.data, event, actor: "runner", evidence }),
         ...then,
@@ -187,15 +189,15 @@ runner.post("/:step", async (c) => {
       .bind(r.fix, me.space, me.id)
       .first<{ finding: string; target: string }>();
     if (!known || (r.state === "proposed" && known.target !== r.commit)) throw refuse("That fix does not exist.");
-    const again = await db.prepare("SELECT 1 FROM proofs WHERE fix=? AND state=?").bind(r.fix, r.state).first();
-    if (again) return c.json({ ok: true });
+    const again = () => db.prepare("SELECT 1 FROM proofs WHERE fix=? AND state=?").bind(r.fix, r.state).first();
+    if (await again()) return c.json({ ok: true });
     const before = after[r.state];
     if (before && !(await db.prepare("SELECT 1 FROM proofs WHERE fix=? AND state=?").bind(r.fix, before).first()))
       throw refuse("That fix is not " + before + " yet.");
     if ((r.state === "deployed" || r.state === "production-verified") && !(await checkable(r.host ?? "")))
       throw refuse("That site is not proven, or its checks are off.", 403);
     const hash = await sha256(JSON.stringify([r.fix, r.state, r.commit, r.evidence]));
-    await log(`Fix ${r.state} · ${clean(known.finding)} · commit ${r.commit}`, hash, [prove(r.fix, r.state, r.commit, r.evidence, hash)]);
+    await log(`Fix ${r.state} · ${clean(known.finding)} · commit ${r.commit}`, hash, [prove(r.fix, r.state, r.commit, r.evidence, hash)], again);
     return c.json({ ok: true });
   }
   if (step === "landed") {
@@ -246,7 +248,7 @@ runner.post("/:step", async (c) => {
   if (step === "open-fixes") {
     const { results } = await db
       .prepare(
-        `SELECT f.id,f.repository,f.branch,f.target,p.evidence FROM fixes f JOIN proofs p ON p.fix=f.id AND p.state='proposed'
+        `SELECT f.id,f.finding,f.repository,f.branch,f.target,p.evidence FROM fixes f JOIN proofs p ON p.fix=f.id AND p.state='proposed'
          WHERE f.space=? AND f.runner=? AND NOT EXISTS(SELECT 1 FROM proofs m WHERE m.fix=f.id AND m.state='merged') ORDER BY f.created DESC LIMIT 20`,
       )
       .bind(me.space, me.id)

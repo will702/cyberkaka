@@ -467,10 +467,12 @@ async function inProduction() {
     const [{ token }] = (await read(await s.web.go("jobs"))).sites;
     pages["/.well-known/xenon-site.txt"] = { body: "xenon-site=" + token };
   };
-  const merge = async () => {
-    const { job } = await f.r.propose("shop", "xenon/f", "open-pr");
-    await s.approve(job!);
-    await f.r.once();
+  const merge = async (open = false) => {
+    if (!open) {
+      const { job } = await f.r.propose("shop", "xenon/f", "open-pr");
+      await s.approve(job!);
+      await f.r.once();
+    }
     const source = join(s.top, "source");
     sh(source, "fetch", "-q", s.remote, "xenon/f");
     sh(source, "merge", "-q", "--no-ff", "-m", "merge", "FETCH_HEAD");
@@ -503,6 +505,12 @@ it("follows one fix from the merge to production, each step on its own evidence"
     t.runs(merged, true);
     expect(of(await r.check("shop"))).toMatchObject({ ok: false, detail: "The fix is live, but the problem still shows." });
     expect((await t.states()).slice(4)).toEqual(["deployed"]);
+    // A page that fails, moves or asks to sign in is no proof that the problem is gone.
+    for (const page of [{ status: 503 }, { status: 404 }, { status: 302, headers: { location: "/login" } }, { drop: true }]) {
+      t.pages["/total?x=1"] = page;
+      expect(of(await r.check("shop"))).toMatchObject({ ok: null });
+    }
+    expect((await t.states()).slice(4)).toEqual(["deployed"]);
     t.runs(merged, false);
     expect(of(await r.check("shop"))).toMatchObject({ ok: true });
     expect((await t.states()).slice(4)).toEqual(["deployed", "production-verified"]);
@@ -526,9 +534,16 @@ it("does not call a fix verified when the problem was never seen, the site is si
     delete t.pages["/.well-known/xenon-release.json"];
     expect((await r.check("shop")).live).toBeUndefined();
     expect(await t.states()).not.toContain("deployed");
-    // An outage is not the problem, so it does not count as having seen it.
-    t.runs(t.old, false);
-    t.pages["/total?x=1"] = { status: 502, body: "leak" };
+    // An outage or a block is not the problem, so it does not count as having seen it.
+    for (const status of [502, 429, 403]) {
+      t.runs(t.old, false);
+      t.pages["/total?x=1"] = { status, body: "leak" };
+      await r.check("shop");
+    }
+    // Nor does it count when the version changed meanwhile.
+    let m = 0;
+    t.runs(t.old, true);
+    t.pages["/.well-known/xenon-release.json"] = () => ({ body: JSON.stringify({ commit: m++ ? merged : t.old }) });
     await r.check("shop");
     let n = 0;
     t.runs(merged, false);
@@ -626,6 +641,70 @@ it("looks by itself at most once an hour", async () => {
     t.s.h.db.exec("UPDATE sites SET checked=1");
     await t.boss().patrol();
     expect(t.site.seen.length).toBeGreaterThan(n);
+  } finally {
+    t.site.close();
+  }
+});
+
+it("hurries to see the problem as soon as a fix is proposed, and one check runs at a time", async () => {
+  const t = await inProduction(), r = t.boss();
+  try {
+    await t.add();
+    await t.prove();
+    t.runs(t.old, false);
+    await r.patrol();
+    const n = t.site.seen.length;
+    const { job } = await t.r.propose("shop", "xenon/f", "open-pr");
+    await t.s.approve(job!);
+    await t.r.once();
+    t.runs(t.old, true);
+    await r.patrol();
+    expect(t.site.seen.length).toBeGreaterThan(n);
+    const both = await Promise.allSettled([r.check("shop"), t.boss().check("shop")]);
+    expect(both.map((x) => x.status).sort()).toEqual(["fulfilled", "rejected"]);
+    const merged = await t.merge(true);
+    t.runs(merged, false);
+    await r.check("shop");
+    expect((await t.states()).slice(4)).toEqual(["deployed", "production-verified"]);
+  } finally {
+    t.site.close();
+  }
+});
+it("records one proof and one log entry when two runs report the same state", async () => {
+  const t = await inProduction();
+  try {
+    await t.add();
+    await t.prove();
+    t.runs(t.old, true);
+    const merged = await t.merge();
+    await t.boss().check("shop");
+    const [{ id }] = (await read(await t.s.web.go("jobs"))).fixes;
+    const tell = (commit: string) => t.s.post("reached", { fix: id, state: "deployed", commit, evidence: "x", host: "shop.example.com" }, t.s.me.key);
+    const out = await Promise.all([tell(merged), tell(t.old), tell(merged)]);
+    expect(out.map((x) => x.status)).toEqual([200, 200, 200]);
+    const { entries } = await read(await t.s.web.go("proof"));
+    const said = entries.filter((e: any) => e.event.startsWith("Fix deployed"));
+    expect(said).toHaveLength(1);
+    const [proof] = t.s.h.db.prepare("SELECT target FROM proofs WHERE state='deployed'").all() as { target: string }[];
+    expect(said[0].event).toContain(proof.target);
+  } finally {
+    t.site.close();
+  }
+});
+
+it("stops while a page is still loading", async () => {
+  const t = await inProduction();
+  try {
+    await t.add();
+    await t.prove();
+    t.pages["/"] = { hang: true };
+    const running = t.boss().check("shop");
+    const ended = expect(running).rejects.toThrow("stopped");
+    while (!t.site.seen.some((x) => x.url === "/")) await new Promise((done) => setTimeout(done, 20));
+    const at = Date.now();
+    await t.s.web.go("jobs/switch-site", { host: "shop.example.com", on: false });
+    await ended;
+    expect(Date.now() - at).toBeLessThan(2000);
   } finally {
     t.site.close();
   }

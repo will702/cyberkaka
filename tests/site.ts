@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Door } from "../packages/runner/site.ts";
 export const host = "shop.example.com";
-export type Page = { status?: number; headers?: Record<string, string | string[]>; body?: string };
+export type Page = { status?: number; headers?: Record<string, string | string[]>; body?: string; drop?: boolean; hang?: boolean };
 /** A site on this machine that believes it is shop.example.com. */
 export async function site(pages: { [path: string]: Page | ((req: IncomingMessage) => Page) }, tls: object = {}) {
   const dir = mkdtempSync(join(tmpdir(), "xenon-cert-"));
@@ -21,6 +21,8 @@ export async function site(pages: { [path: string]: Page | ((req: IncomingMessag
     seen.push({ method: req.method!, url: req.url!, host: req.headers.host, at: Date.now() });
     const found = pages[req.url!] ?? pages["*"] ?? { status: 404, body: "no" };
     const p = typeof found === "function" ? found(req) : found;
+    if (p.hang) return;
+    if (p.drop) return void req.socket.destroy();
     res.writeHead(p.status ?? 200, p.headers).end(p.body ?? "");
   };
   const servers = [secure({ key, cert, ...tls }, answer), plain((_, res) => res.writeHead(301, { location: "https://" + host + "/" }).end())];

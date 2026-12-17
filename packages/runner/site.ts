@@ -139,7 +139,13 @@ export function versions(text: string) {
 }
 const origin = "https://xenon-check.invalid";
 /** Look, never touch. Every request is a GET that any visitor could make. */
-export async function inspect(v: Visitor, advisories: typeof fetch = fetch): Promise<Result[]> {
+export async function inspect(v: Visitor, advisories: typeof fetch = fetch, signal?: AbortSignal): Promise<Result[]> {
+  // One page that breaks off says nothing about the others. Some servers hang up on purpose.
+  const look = (path: string, x?: Parameters<Visitor["get"]>[1]) =>
+    v.get(path, x).catch((e) => {
+      if (e instanceof Stopped) throw e;
+      return undefined;
+    });
   const out: Result[] = [];
   const add = (check: string, ok: boolean | null, detail: string) => void out.push({ check, ok, detail: detail.slice(0, 500) });
   let home: Answer;
@@ -168,14 +174,24 @@ export async function inspect(v: Visitor, advisories: typeof fetch = fetch): Pro
   const cors = home.headers["access-control-allow-origin"],
     withCookies = home.headers["access-control-allow-credentials"] === "true";
   add("CORS", cors !== origin, cors === origin ? "The home page lets any other site read it" + (withCookies ? ", with the visitor's cookies." : ".") : "The home page does not open itself to an unknown site.");
-  if (home.status >= 300 && home.status < 400) {
-    const to = new URL(home.headers.location ?? "/", "https://" + v.host);
+  for (let hops = 0; home.status >= 300 && home.status < 400; hops++) {
+    const given = home.headers.location ?? "";
+    const to = URL.canParse(given, "https://" + v.host) ? new URL(given, "https://" + v.host) : undefined;
+    if (!to || hops === 3) {
+      add("Home page", null, "Its redirects lead nowhere, so its headers were not judged.");
+      return out;
+    }
     if (to.origin !== "https://" + v.host) {
       add("Home page", null, "It leads to another host, which is not checked. Add that host if it is yours.");
       return out;
     }
     const cookies = home.cookies;
-    home = await v.get(to.pathname + to.search, { max: 1 << 20 });
+    const next = await look(to.pathname + to.search, { max: 1 << 20 });
+    if (!next) {
+      add("Home page", null, "The page it redirects to did not answer.");
+      return out;
+    }
+    home = next;
     home.cookies.push(...cookies);
   }
   const h = (name: string) => String(home.headers[name] ?? "");
@@ -189,24 +205,27 @@ export async function inspect(v: Visitor, advisories: typeof fetch = fetch): Pro
   add("Referrer-Policy", !!h("referrer-policy"), h("referrer-policy") ? "Present." : "Missing. Browsers then use their own default.");
   const weak = home.cookies.flatMap((c) => {
     const lacks = ["Secure", "HttpOnly", "SameSite"].filter((w) => !new RegExp(";\\s*" + w + "(\\s*(=|;)|\\s*$)", "i").test(c));
-    return lacks.length ? [c.split("=")[0].trim().slice(0, 60) + " lacks " + lacks.join(", ")] : [];
+    return lacks.length ? [(/^\s*([\w.-]{1,60})=/.exec(c)?.[1] ?? "A cookie with an unusual name") + " lacks " + lacks.join(", ")] : [];
   });
   add("Cookies", !weak.length, weak.length ? weak.join("; ") : home.cookies.length ? "Every cookie on the home page is protected." : "The home page sets no cookies.");
-  const exposed: string[] = [];
+  const exposed: string[] = [],
+    silent: string[] = [];
   for (const [path, real] of secretFiles) {
-    const a = await v.get(path, { max: 4000 });
-    if (a.status === 200 && real(a.body)) exposed.push(path);
+    const a = await look(path, { max: 4000 });
+    if (!a) silent.push(path);
+    else if (a.status === 200 && real(a.body)) exposed.push(path);
   }
-  add("Exposed files", !exposed.length, exposed.length ? "Anyone can read " + exposed.join(", ") + ". Treat what is in there as leaked." : "None of the " + secretFiles.length + " usual ones are public.");
-  const html = home.body.toString();
-  const scripts = [...html.matchAll(/<script[^>]+src=["']?([^"'\s>]+)/gi)].flatMap((m) => (URL.canParse(m[1], "https://" + v.host) ? [new URL(m[1], "https://" + v.host)] : []));
+  add("Exposed files", !exposed.length, exposed.length ? "Anyone can read " + exposed.join(", ") + ". Treat what is in there as leaked." :  "None of the " + (secretFiles.length - silent.length) + " usual ones that answered are public." + (silent.length ? " No answer for " + silent.join(", ") + "." : ""));
+  // Bounded, so that a hostile page cannot keep this busy.
+  const html = home.body.subarray(0, 256_000).toString();
+  const scripts = [...html.matchAll(/<script\b[^>]{0,1000}?\ssrc=["']?([^"'\s>]{1,2000})/gi)].flatMap((m) => (URL.canParse(m[1], "https://" + v.host) ? [new URL(m[1], "https://" + v.host)] : []));
   const used = new Map<string, string>(),
     maps: string[] = [];
   for (const url of scripts) for (const [name, version] of versions(url.href)) used.set(name, version);
   const mine = scripts.filter((u) => u.origin === "https://" + v.host).slice(0, 5);
   for (const url of mine) {
-    const a = await v.get(url.pathname + url.search, { max: 5 << 20 });
-    if (a.status !== 200) continue;
+    const a = await look(url.pathname + url.search, { max: 5 << 20 });
+    if (a?.status !== 200) continue;
     const code = a.body.toString();
     for (const [name, version] of versions(code.slice(0, 2000))) used.set(name, version);
     const named = String(a.headers.sourcemap ?? /\/\/[#@] ?sourceMappingURL=(\S+)\s*$/.exec(code.slice(-2000))?.[1] ?? "");
@@ -216,8 +235,8 @@ export async function inspect(v: Visitor, advisories: typeof fetch = fetch): Pro
     }
     const map = new URL(named && URL.canParse(named, url) ? named : url.pathname + ".map", url);
     if (map.origin !== url.origin) continue;
-    const m = await v.get(map.pathname + map.search, { max: 2000 });
-    if (m.status === 200 && /^\s*(\)\]\}'[^\n]*\n)?\s*\{/.test(m.body.toString()) && /"(version|mappings|sources)"\s*:/.test(m.body.toString())) maps.push(map.pathname);
+    const m = await look(map.pathname + map.search, { max: 2000 });
+    if (m?.status === 200 && /^\s*(\)\]\}'[^\n]*\n)?\s*\{/.test(m.body.toString()) && /"(version|mappings|sources)"\s*:/.test(m.body.toString())) maps.push(map.pathname);
   }
   add("Source maps", !maps.length, maps.length ? "Anyone can read the original source through " + maps.join(", ") : "None were found for the " + mine.length + " scripts looked at.");
   const bad: string[] = [],
@@ -226,7 +245,7 @@ export async function inspect(v: Visitor, advisories: typeof fetch = fetch): Pro
     try {
       // Only the name and version of a public library leave this machine.
       const res = await advisories("https://api.osv.dev/v1/query", {
-        method: "POST", redirect: "error", signal: AbortSignal.timeout(15000),
+        method: "POST", redirect: "error", signal: AbortSignal.any([AbortSignal.timeout(15000), ...(signal ? [signal] : [])]),
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ version, package: { name, ecosystem: "npm" } }),
       });

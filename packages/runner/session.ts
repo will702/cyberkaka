@@ -38,9 +38,9 @@ export const project = z.strictObject({
     /** Where the site says which commit it runs: {"commit": "…", "digest": "sha256:…"} */
     release: at.default("/.well-known/xenon-release.json"),
     /** For a finding, a page and what it must answer once the problem is gone. */
-    probes: z.record(z.string(), z.strictObject({
+    probes: z.record(z.string().min(1).max(50), z.strictObject({
       path: at, status: z.number().int().optional(), absent: z.string().min(1).optional(), present: z.string().min(1).optional(),
-    }).refine((p) => p.status || p.absent || p.present, "Say what the page must answer")).default({}),
+    }).refine((p) => p.status || p.absent || p.present, "Say what the page must answer")).refine((all) => Object.keys(all).length <= 20, "At most 20 probes").default({}),
   }).optional(),
 });
 export type Project = z.infer<typeof project>;

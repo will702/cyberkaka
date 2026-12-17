@@ -124,7 +124,7 @@ DOMAIN=xenon.contoh.id docker compose --profile https up -d --build
 | `TRUST_PROXY` | `1` di compose | Baca `X-Forwarded-For/Proto` dari reverse proxy. Matikan bila port dibuka langsung ke internet |
 | `RATE_LIMIT`, `RATE_PERIOD` | `30`, `60` | Batas POST per IP per periode (detik) |
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | kosong | Satu kunci Gemini untuk seluruh server |
-| `XENON_FEATURES` | kosong | `providers` mengizinkan kunci model milik pengguna, `custom-url` menambah alamat kompatibel OpenAI, `accounts` mengaktifkan passkey, `checkpoints` menerbitkan catatan, `jobs` mengizinkan runner dan persetujuan push (perlu `accounts`) |
+| `XENON_FEATURES` | kosong | `providers` mengizinkan kunci model milik pengguna, `custom-url` menambah alamat kompatibel OpenAI, `accounts` mengaktifkan passkey, `checkpoints` menerbitkan catatan, `jobs` mengizinkan runner dan persetujuan push (perlu `accounts`), `sites` mengizinkan pemeriksaan situs produksi (perlu `jobs`) |
 | `XENON_SECRET` | kosong | Mengenkripsi kunci pengguna di kuki, minimal 32 karakter. Tanpa ini `providers` tetap mati. Menggantinya membuat kunci tersimpan tidak bisa dibuka lagi |
 | `XENON_ORIGIN` | kosong | Alamat persis situs, wajib untuk `accounts`. Di komputer sendiri pakai `http://localhost:8787`, bukan `127.0.0.1` |
 
@@ -260,6 +260,36 @@ Model hanya mengusulkan. Xenon sendiri yang memeriksa sebelum membuat commit di 
 Mengubah tes lama, membungkam aturan, atau mengubah konfigurasi pemeriksaan dan build ditolak. Berkas tempat temuan berada harus ikut berubah. Setelah tiga kali gagal, pekerjaan berhenti dan alasannya dilaporkan. Bila tidak ada tes atau pemindai yang bisa membuktikan perbaikan, statusnya hanya *patched*, bukan *test-verified*. Usulan positif palsu menunggu keputusan Anda di **Connect**.
 
 Untuk remote `https://github.com/`, runner lalu meminta satu persetujuan untuk push dan pull request sekaligus. Tokennya perlu izin *Contents* dan *Pull requests: write*. Dengan `"automaticPr": true`, pull request dibuka tanpa bertanya, tetapi hanya untuk perbaikan *test-verified* yang cuma mengubah berkas temuan itu dan menambah tes baru. Ingat bahwa push sebuah cabang bisa menjalankan CI Anda dengan kode tersebut sebelum ada yang meninjaunya. Bila permintaan terputus, ulangi dengan `runner pr toko xenon/xe-101`. Cabang tujuan diatur lewat `"into"`, bawaannya `main`. Batas satu pekerjaan: 45 menit, 60 permintaan, 2 juta token dan 3 dolar.
+
+### Memeriksa situs produksi
+
+Perlu `XENON_FEATURES=accounts,jobs,sites`. Tambahkan situs di **Connect**, lalu tulis host yang sama di `projects.json`:
+
+```json
+"site": {
+  "host": "toko.example.com",
+  "probes": { "XE-101": { "path": "/unduh?file=../../etc/passwd", "absent": "root:" } }
+}
+```
+
+```sh
+node apps/cli/main.ts runner check toko
+```
+
+Sebelum memeriksa, runner memastikan situs itu milik Anda lewat catatan TXT di `_xenon.<host>` atau berkas `/.well-known/xenon-site.txt`. Ini diulang di setiap pemeriksaan. Selama `runner start` berjalan, situs diperiksa sekali sehari, atau setiap jam bila ada perbaikan yang sudah di-merge dan belum selesai diverifikasi.
+
+Yang dilihat: sertifikat dan versi TLS, header keamanan, kuki, CORS, berkas yang tidak seharusnya publik, source map, pustaka dengan celah yang sudah dikenal, dan commit yang sedang berjalan. Runner hanya mengirim `GET` (dan satu jabat tangan TLS) ke host itu saja, paling banyak satu per detik dan 60 per pemeriksaan. Tombol **Stop checks** menghentikan pemeriksaan yang sedang berjalan dalam sekitar 10 detik. Nama dan versi pustaka publik dikirim ke api.osv.dev; nama situs Anda tidak.
+
+Agar Xenon tahu commit mana yang berjalan, terbitkan `/.well-known/xenon-release.json` saat deploy (alamatnya bisa diganti lewat `"release"`):
+
+```json
+{ "commit": "<40 karakter SHA>", "digest": "sha256:<opsional>" }
+```
+
+- **Deployed:** situs sendiri menyebut commit yang memuat perbaikan itu.
+- **Production-verified:** probe untuk temuan itu pernah memperlihatkan masalahnya pada commit tanpa perbaikan, dan sekarang tidak lagi. Halaman yang error, pindah, atau meminta login tidak dihitung sebagai bukti. Jadi tulis probe **sebelum** perbaikannya di-deploy. `runner start` langsung memeriksa begitu pull request untuk temuan itu terbuka; tanpa itu, jalankan `check` sendiri.
+
+Probe adalah permintaan `GET` yang Anda tulis sendiri. Jangan arahkan ke alamat yang mengubah data. Commit dan digest berasal dari pengakuan situs itu sendiri; Xenon tidak bisa membuktikan bahwa situsnya jujur.
 
 **Yang diberikan sandbox:** setiap perintah berjalan di kontainer sekali pakai tanpa root, tanpa jaringan, tanpa kredensial, tanpa folder komputer Anda dan tanpa soket Docker, dengan batas CPU, memori, proses, disk dan waktu. Saat `install`, hanya registri yang terdaftar yang bisa dihubungi, dan hanya berkas paket (`manifests`) yang ada di sana. Tes selalu berjalan di sandbox baru. Pemindai memakai sandbox baru, dan jaringannya mati saat kode ada di dalamnya; npm audit hanya menerima dua berkas paket.
 

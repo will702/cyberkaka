@@ -51,6 +51,27 @@ it("says so when it cannot know", async () => {
   const { of } = await look({ "/": { body: '<script src="/jquery-3.4.1.js"></script>' } }, { advisories: (async () => { throw Error("offline"); }) as never });
   expect(of("Known-vulnerable libraries")).toMatchObject({ ok: null, detail: "Could not look up jquery 3.4.1." });
 });
+it("keeps going when single pages break off, and reports no cookie value", async () => {
+  const s = await start({
+    "/": { status: 302, headers: { location: "/en" } }, "/en": { status: 302, headers: { location: "/en/" } },
+    "/en/": { headers: { "set-cookie": ["s3cr3t-value; Secure"] }, body: '<script src="/.//x.example.net/a.js"></script><script src="/a.js"></script>' },
+    "/.env": { drop: true }, "/a.js": { drop: true },
+  });
+  const results = await inspect(visitor(host, { ...s.door, go }), s.door.advisories);
+  const of = (c: string) => results.find((r) => r.check === c)!;
+  expect(of("Exposed files")).toMatchObject({ ok: true, detail: expect.stringContaining("No answer for /.env.") });
+  expect(of("Cookies").detail).toContain("unusual name lacks HttpOnly");
+  expect(JSON.stringify(results)).not.toContain("s3cr3t");
+  const loop = await look({ "*": { status: 302, headers: { location: "/" } } });
+  expect(loop.results.at(-1)).toMatchObject({ check: "Home page", ok: null });
+});
+it("is not kept busy by a hostile page", async () => {
+  for (const body of ["<script ".repeat(131072), '<script src="' + "jquery-".repeat(140000)]) {
+    const at = Date.now();
+    await look({ "/": { body } });
+    expect(Date.now() - at).toBeLessThan(3000);
+  }
+});
 it("stays on its host", async () => {
   const s = await start({ "/": { status: 302, headers: { location: "https://other.example.com/login" } } });
   const v = visitor(host, { ...s.door, go });
