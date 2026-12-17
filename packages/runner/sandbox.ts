@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { exec, type Options } from "./exec.ts";
 import { proxySource } from "./proxy.ts";
 /**
  * One sandbox is a size-capped, in-memory workspace plus a keeper container that
@@ -38,40 +38,7 @@ export type Result = {
 };
 const user = "65532";
 const label = "xenon.sandbox";
-type Options = { input?: Buffer | string; ms?: number; signal?: AbortSignal; max?: number };
-/** Run the docker command itself. Arguments never pass through a shell. */
-function docker(args: string[], o: Options = {}) {
-  return new Promise<{ code: number; out: Buffer; err: string; cut: number }>((done, fail) => {
-    const child = spawn("docker", args, {
-      stdio: ["pipe", "pipe", "pipe"],
-      signal: o.signal,
-      timeout: o.ms ?? 120000,
-      killSignal: "SIGKILL",
-    });
-    const max = o.max ?? 64 << 20;
-    const keep = { head: [] as Buffer[], size: 0, tail: Buffer.alloc(0), cut: 0 };
-    // Keep the first and last half, so an endless log cannot fill our memory.
-    const take = (b: Buffer) => {
-      const room = Math.max(0, (max >> 1) - keep.size);
-      if (room) keep.head.push(b.subarray(0, room));
-      keep.size += Math.min(room, b.length);
-      if (b.length > room) {
-        const all = Buffer.concat([keep.tail, b.subarray(room)]);
-        keep.cut += Math.max(0, all.length - (max >> 1));
-        keep.tail = all.subarray(-(max >> 1));
-      }
-    };
-    let err = "";
-    child.stdout.on("data", take);
-    child.stderr.on("data", (b: Buffer) => (err = (err + b).slice(-4000)));
-    child.stdin.on("error", () => {});
-    child.on("error", fail);
-    child.on("close", (code) =>
-      done({ code: code ?? -1, out: Buffer.concat([...keep.head, keep.tail]), err, cut: keep.cut }),
-    );
-    child.stdin.end(o.input);
-  });
-}
+const docker = (args: string[], o?: Options) => exec("docker", args, o);
 async function must(args: string[], o?: Options) {
   const r = await docker(args, o);
   if (r.code) throw Error("docker " + args[0] + " failed: " + r.err.trim().slice(0, 300));
