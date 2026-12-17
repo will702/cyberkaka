@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { startAuthentication } from "@simplewebauthn/browser";
 import type { View } from "../../../packages/shared/state.ts";
-import { request, type Sync } from "./lib.ts";
+import { plural, request, type Sync } from "./lib.ts";
 import { Code } from "./parts.tsx";
 
 type Step = { n: number; action: string; plan: string; hash: string; status: string; gate: string; output: string | null };
@@ -11,7 +11,12 @@ type Fix = {
   stopped: string | null; verdict: string | null;
   states: { state: string; target: string; evidence: string }[];
 };
+type Site = {
+  host: string; token: string; enabled: number; verified: number | null; how: string | null;
+  checked: number | null; live: string | null; results: { check: string; ok: boolean | null; detail: string }[];
+};
 type Info = {
+  sites?: Site[];
   version: number;
   fixes: Fix[];
   runners: { id: string; name: string; seen: number | null }[];
@@ -24,6 +29,7 @@ const words: Record<string, string> = {
 };
 const reached: Record<string, string> = {
   patched: "Patched", "test-verified": "Test-verified", proposed: "Pull request open", merged: "Merged",
+  deployed: "Deployed", "production-verified": "Production-verified",
 };
 /** GitHub addresses come from the runner. Anything else stays text. */
 const link = (s: string) => /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+(?=$| )/.exec(s)?.[0];
@@ -150,12 +156,85 @@ export function Runners({ state, busy: working, sync }: { state: View; busy: boo
           </div>
         )),
       )}
+      {info.sites && (
+        <>
+          <h3>Production sites</h3>
+          <p>
+            The runner looks at a site as any visitor could: GET requests only,
+            one a second, only to that host. First it checks that the site is
+            yours, every time. It never tries to break in.
+          </p>
+          {info.sites.map((s) => {
+            const wrong = s.results.filter((r) => r.ok === false).length;
+            return (
+              <details key={s.host} open={!s.verified}>
+                <summary>
+                  {s.host} · {!s.enabled ? "Stopped" : !s.verified ? "Not proven yet" : s.checked ? (wrong ? plural(wrong, "problem") : "No problems found") : "Waiting for a check"}
+                </summary>
+                {!s.verified && (
+                  <>
+                    <p>
+                      Show that it is yours in one of these two ways. Then list
+                      the host in projects.json and run{" "}
+                      <code>xenon runner check</code>.
+                    </p>
+                    <Code title={"A TXT record at _xenon." + s.host}>{"xenon-site=" + s.token}</Code>
+                    <p className="hint">
+                      Or put the same line in a file at{" "}
+                      <code>https://{s.host}/.well-known/xenon-site.txt</code>
+                    </p>
+                  </>
+                )}
+                {s.checked && (
+                  <p className="hint">
+                    Checked {new Date(s.checked).toLocaleString()}. {s.live ? "It says it runs " + s.live.slice(0, 10) + "." : "It does not say which commit it runs."}
+                  </p>
+                )}
+                {s.results.length > 0 && (
+                  <ul>
+                    {[false, null, true].flatMap((ok) => s.results.filter((r) => r.ok === ok)).map((r) => (
+                      <li key={r.check}>
+                        {r.ok ? "OK" : r.ok === null ? "Unknown" : "Problem"} · {r.check}: {r.detail}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <div className="actions">
+                  <button type="button" className={s.enabled ? "button primary" : "button"} disabled={busy} onClick={() => act(() => post("jobs/switch-site", { host: s.host, on: !s.enabled }))}>
+                    {s.enabled ? "Stop checks" : "Turn checks on"}
+                  </button>
+                  <button type="button" className="button quiet" disabled={busy} aria-label={"Remove " + s.host} onClick={() => act(() => post("jobs/drop-site", { host: s.host }))}>
+                    Remove
+                  </button>
+                </div>
+              </details>
+            );
+          })}
+          <form
+            className="inline-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const form = e.currentTarget;
+              void act(async () => {
+                await post("jobs/add-site", { host: String(new FormData(form).get("host")) });
+                form.reset();
+              });
+            }}
+          >
+            <label>
+              Host name of the site
+              <input name="host" maxLength={253} placeholder="shop.example.com" autoCapitalize="none" required />
+            </label>
+            <button type="submit" className="button" disabled={busy}>Add and allow checks</button>
+          </form>
+        </>
+      )}
       {info.fixes.length > 0 && (
         <>
           <h3>Fixes</h3>
           <p>
-            Each state needs its own evidence. A merged fix is not deployed, and
-            no ticket closes by itself.
+            Each state needs its own evidence. Deployed means the site itself
+            names a commit with the fix. No ticket closes by itself.
           </p>
           {info.fixes.map((f) => (
             <details key={f.id} open={!!f.reasons && !f.verdict}>

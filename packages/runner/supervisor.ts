@@ -4,13 +4,15 @@ import { verifyAuthenticationResponse } from "@simplewebauthn/server";
 import { approvalChallenge, approvalText, readApproval, type Approval } from "../jobs/approval.ts";
 import { sha256 } from "../shared/seal.ts";
 import type { Step } from "../jobs/index.ts";
-import { gateFor } from "../policy/index.ts";
+import { z } from "zod";
+import { gate, gateFor } from "../policy/index.ts";
 import type { Fix } from "../agent/fix.ts";
 import { github, type Hub, type Pull } from "./github.ts";
 import { isTest } from "./guard.ts";
 import { pullText, type Record } from "./pull.ts";
 import { openRepo, remote, type Repo, type Token } from "./git.ts";
 import type { Project } from "./session.ts";
+import { inspect, owned, Stopped, visitor, type Answer, type Door, type Result } from "./site.ts";
 /**
  * The trusted half. It holds the credentials and decides for itself: the server may
  * ask for anything, but only a passkey known since pairing can make it happen.
@@ -28,6 +30,9 @@ export type Call = (step: string, body: object) => Promise<any>;
 export type Signed = { text: string; response: { id: string } };
 const none = "0".repeat(40);
 export type Push = { remote: string; branch: string; commit: string; expected: string; from: string };
+type Site = { token: string; enabled: number; checked: number | null };
+type Landed = { id: string; finding: string; repository: string; merged: string; deployed: number };
+const release = z.object({ commit: z.string().regex(/^[0-9a-f]{40}$/), digest: z.string().regex(/^sha256:[0-9a-f]{64}$/).optional() });
 class Unclear extends Error {}
 /** Files that a build service, an install or an editor may run without being asked. */
 const runs =
@@ -98,6 +103,7 @@ export function supervisor(o: {
   projects: { [name: string]: Project };
   token?: Token;
   hub?: Hub;
+  door?: Door;
   log?: (line: string) => void;
 }) {
   const { me, call, home } = o;
@@ -111,6 +117,7 @@ export function supervisor(o: {
     if (!found) throw Error("No project on this runner pushes to that remote.");
     return found;
   };
+  const patrolled = new Map<string, number>();
   const file = (commit: string) => join(home, "fixes", commit + ".json");
   const recorded = (commit: string): Record | undefined =>
     existsSync(file(commit)) ? JSON.parse(readFileSync(file(commit), "utf8")) : undefined;
@@ -278,6 +285,116 @@ export function supervisor(o: {
           log("Merged: " + pull.url);
         } catch (e) {
           log("Could not check a pull request: " + (e as Error).message);
+        }
+      }
+    },
+    /** Look at the production site of a project, as any visitor could, and at which fixes are live there. */
+    async check(name: string, signal?: AbortSignal): Promise<{ live?: string; results: Result[] }> {
+      const p = Object.hasOwn(o.projects, name) ? o.projects[name] : undefined;
+      if (!p?.site) throw Error("That project has no site configured on this runner.");
+      if (gate("check-site") !== "auto") throw Error("Checking a site is not allowed.");
+      const { host, probes } = p.site;
+      const ask = async () => (await call("site", { host })).site as Site | null;
+      const site = await ask();
+      if (!site) throw Error("Add " + host + " in Connect first.");
+      if (!site.enabled) throw Error("Checks of " + host + " are turned off in Connect.");
+      let asked = Date.now();
+      const v = visitor(host, {
+        ...o.door,
+        signal,
+        async go() {
+          if (Date.now() - asked < 10 * (o.door?.pause ?? 1000)) return;
+          // No answer means no permission.
+          const now = await ask().catch(() => null);
+          if (!now?.enabled || now.token !== site.token) throw new Stopped("The checks were stopped.");
+          asked = Date.now();
+        },
+      });
+      const how = await owned(v, site.token, o.door?.txt);
+      await call("site-proof", { host, how: how ?? null });
+      if (!how) throw Error("Nothing at " + host + " shows that it is yours. Connect says what to put there.");
+      const running = async () => {
+        try {
+          const a = await v.get(p.site!.release, { max: 4000 });
+          return a.status === 200 ? release.parse(JSON.parse(a.body.toString())) : undefined;
+        } catch (e) {
+          if (e instanceof Stopped) throw e;
+          return undefined;
+        }
+      };
+      const live = await running();
+      const results = await inspect(v, o.door?.advisories);
+      const add = (check: string, ok: boolean | null, detail: string) => void results.push({ check, ok, detail });
+      if (!live) {
+        add("Live commit", null, "The site does not say which commit it runs, so no fix can count as deployed.");
+        for (const id of Object.keys(probes)) add("Fix " + id, null, "Not looked at, because the live commit is unknown.");
+      } else {
+        const repo = await repoFor(p);
+        await repo.fetch(p.branch).catch((e: Error) => log(e.message));
+        const landed = ((await call("landed", {})).fixes as Landed[]).filter((f) => p.remote && f.repository === remote(p.remote));
+        const holds = new Map<string, boolean | undefined>();
+        for (const f of landed) holds.set(f.id, await repo.contains(live.commit, f.merged));
+        const proven: { fix: Landed; evidence: string }[] = [];
+        for (const [id, probe] of Object.entries(probes)) {
+          const a: Answer = await v.get(probe.path, { max: 1 << 20 }),
+            body = a.body.toString();
+          const good =
+            (!probe.status || a.status === probe.status) &&
+            (!probe.absent || !body.includes(probe.absent)) &&
+            (!probe.present || body.includes(probe.present));
+          const mine = landed.filter((f) => f.finding === id),
+            here = mine.find((f) => holds.get(f.id));
+          const key = await sha256(JSON.stringify([host, id, probe])),
+            seen = join(home, "probes", key);
+          if (!good) {
+            add("Fix " + id, false, here ? "The fix is live, but the problem still shows." : "The problem shows on the live site.");
+            // An outage is not the problem, and an unknown commit could hold the fix.
+            if (a.status < 500 && mine.every((f) => holds.get(f.id) === false)) {
+              mkdirSync(join(home, "probes"), { recursive: true, mode: 0o700 });
+              writeFileSync(seen, live.commit, { mode: 0o600 });
+            }
+          } else if (!here) add("Fix " + id, null, "The problem does not show, but no merged fix for it is known to be live.");
+          else {
+            const before = existsSync(seen) ? readFileSync(seen, "utf8") : undefined;
+            if (before && (await repo.contains(before, here.merged)) === false) {
+              add("Fix " + id, true, "The problem showed at " + before.slice(0, 10) + " and is gone at " + live.commit.slice(0, 10) + ".");
+              proven.push({ fix: here, evidence: `The problem showed on ${host} at ${before} and no longer does` });
+            } else add("Fix " + id, null, "The problem does not show, but it was never seen here before the fix, so this proves nothing.");
+          }
+        }
+        // If someone deployed in the meantime, nobody knows which version was looked at.
+        const still = await running();
+        if (still?.commit !== live.commit || still.digest !== live.digest) add("Live commit", null, "It changed during the check. Check again.");
+        else {
+          add("Live commit", true, live.commit + (live.digest ? ", " + live.digest : ""));
+          const says = `${host} says it runs ${live.commit}` + (live.digest ? " from " + live.digest : "");
+          const reach = (f: Landed, state: string, evidence: string) =>
+            call("reached", { fix: f.id, state, commit: live.commit, evidence, host });
+          for (const f of landed) {
+            if (holds.get(f.id) === undefined) log("Not known here, so not judged: " + f.merged + ". Update " + p.source);
+            if (holds.get(f.id) && !f.deployed) await reach(f, "deployed", says);
+          }
+          for (const { fix, evidence } of proven) await reach(fix, "production-verified", evidence);
+        }
+      }
+      await call("site-report", { host, live: live?.commit, results });
+      return { live: live?.commit, results };
+    },
+    /** Once a day, or every hour while a merged fix is on its way. */
+    async patrol(signal?: AbortSignal) {
+      for (const [name, p] of Object.entries(o.projects)) {
+        if (!p.site || Date.now() - (patrolled.get(name) ?? 0) < 3600000) continue;
+        try {
+          const { site } = (await call("site", { host: p.site.host })) as { site: Site | null };
+          if (!site?.enabled) continue;
+          const fixes = (await call("landed", {})).fixes as Landed[];
+          const coming = fixes.some((f) => p.remote && f.repository === remote(p.remote) && (!f.deployed || Object.hasOwn(p.site!.probes, f.finding)));
+          if (Date.now() - (site.checked ?? 0) < (coming ? 1 : 24) * 3600000) continue;
+          patrolled.set(name, Date.now());
+          const { results } = await this.check(name, signal);
+          log("Checked " + p.site.host + ": " + results.filter((r) => r.ok === false).length + " problems");
+        } catch (e) {
+          log("Could not check " + p.site.host + ": " + (e as Error).message);
         }
       }
     },

@@ -14,6 +14,7 @@ xenon runner work <project> <branch>
 xenon runner fix <project> <finding>
                                    Let a model fix one finding, check the result, and ask for a pull request
 xenon runner pr <project> <branch>  Ask again for the pull request of a fix
+xenon runner check <project>       Look at the production site of a project now
 xenon runner push <project> <branch>
                                    Ask for approval to push a xenon/* branch
 
@@ -71,7 +72,7 @@ export async function runner([cmd, ...args]: string[]): Promise<unknown> {
     }
     return;
   }
-  if (cmd !== "push" && cmd !== "pr" && cmd !== "start" && cmd !== "fix") throw Error(usage);
+  if (cmd !== "push" && cmd !== "pr" && cmd !== "start" && cmd !== "fix" && cmd !== "check") throw Error(usage);
   const me = loadIdentity(home);
   if (!me) throw Error("Pair this runner first: xenon runner pair <url>");
   const boss = supervisor({ me, call: post(me.url, me.key), home, projects: projects(), token, log: note });
@@ -112,6 +113,14 @@ export async function runner([cmd, ...args]: string[]): Promise<unknown> {
     note([diff, body, plan].join("\n\n"));
     return { ...shown, next: done ?? "Approve the pull request in Connect while `xenon runner start` is running." };
   }
+  if (cmd === "check") {
+    if (args.length !== 1) throw Error(usage);
+    const stop = new AbortController();
+    process.once("SIGINT", () => stop.abort());
+    const { live, results } = await boss.check(args[0], stop.signal);
+    for (const r of results) note((r.ok ? "ok       " : r.ok === null ? "unknown  " : "problem  ") + r.check + ": " + r.detail);
+    return { live: live ?? null, problems: results.filter((r) => r.ok === false).length };
+  }
   if (cmd === "pr") {
     if (args.length !== 2) throw Error(usage);
     const { plan, diff, body, done, ...asked } = await boss.propose(args[0], args[1], "open-pr");
@@ -130,7 +139,8 @@ export async function runner([cmd, ...args]: string[]): Promise<unknown> {
   let looked = 0;
   let on = true;
   let wake = () => {};
-  const stop = () => ((on = false), wake());
+  const halt = new AbortController();
+  const stop = () => ((on = false), halt.abort(), wake());
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
   note("Runner " + me.id + " is waiting for " + me.url);
@@ -142,6 +152,7 @@ export async function runner([cmd, ...args]: string[]): Promise<unknown> {
       if (Date.now() - looked > 5 * 60000) {
         looked = Date.now();
         await boss.watch();
+        await boss.patrol(halt.signal);
       }
     } catch (e) {
       note((e as Error).message);
