@@ -1,0 +1,38 @@
+# Threat model
+
+## Assets
+
+Provider keys, repository and cloud credentials, source code, findings, approvals, and the integrity of the ledger.
+
+## Trust boundaries
+
+1. Browser, CLI and MCP client to the control plane.
+2. Control plane to the model provider. Everything the model returns is untrusted.
+3. Control plane to the runner. The runner does not trust the server for approvals.
+4. Runner supervisor to the sandbox. Everything inside the sandbox is untrusted.
+5. Reports, code, web pages and command output, wherever they appear. They are data.
+
+## Attackers and mitigations
+
+| Attacker | Goal | Mitigation | Stage |
+|---|---|---|---|
+| Malicious report text | Steer the agent | Output is a proposal; default-deny policy; evidence gate; no agent tool can decide | 1 |
+| Another workspace | Read data or reuse a key | Every query scoped to the workspace; encrypted key bound to workspace, provider and host | 1, 2 |
+| Hostile model endpoint | SSRF, key theft, memory exhaustion | Public HTTPS on port 443 only, no IP literals, DNS check, no redirects, reply size cap | 1 |
+| Stolen client key | Decide or approve | Client keys are denied every decision and every connection change | 1 |
+| Runaway or costly run | Spend money | Caps on time, requests, turns, tool calls, tokens and cost; one run per workspace | 1 |
+| Replayed or stale approval | Run a changed plan | Signature over the exact plan hash, expiry, single-use nonce, live-state recheck | 2 |
+| Dishonest server operator | Rewrite the ledger, forge approvals | External checkpoints; runner verifies passkey signatures against a pinned key | 2, 3 |
+| Build script or dependency | Steal credentials, escape | Disposable container, no credentials, network off | 3 |
+
+## Known limits
+
+- **Secret detection is by pattern.** An unusual secret can still reach the model.
+- **DNS rebinding on Workers.** The name is checked just before the request, but the request resolves it again. A hostile DNS server could answer differently. Custom URLs therefore have their own flag, off by default.
+- **Cost caps can be passed by one reply.** Usage is known only after a reply arrives.
+- **The server sees the key while it is in use.** A session key is encrypted in the cookie, but the server decrypts it for each run.
+- **Containers share the host kernel.** They are weaker isolation than a virtual machine.
+- **Entries after the last checkpoint can be rebuilt by the operator.** So can guest ledgers, which are never published, and any ledger on a server without checkpoints.
+- **Checkpoints show when an account ledger changed.** They hold only hashes, but the timing and number of entries are public.
+- **A lost passkey cannot be recovered.** No email or name is stored, so there is nothing to recover an account with.
+- **A dishonest server can withhold or misreport job state.** It cannot forge an approval, once the runner checks signatures itself in Stage 3.

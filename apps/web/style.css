@@ -1,8 +1,13 @@
 :root {
   --paper: #ece9e0;
   --press: #111211;
-  --plate: #191b19;
-  --rule: #353833;
+  --plate: #1b1d1b;
+  --rule: #4a4d47;
+  /* Fills sit on any surface, so controls need no outline. */
+  --fill: rgb(236 233 224 / 0.08);
+  --fill-strong: rgb(236 233 224 / 0.14);
+  --card: 1.25rem;
+  --control: 0.625rem;
   --ink: #ece9e0;
   --soft: #aeb0a7;
   --verdigris: #67c3ab;
@@ -116,15 +121,13 @@ button:disabled {
   gap: 0.5rem;
   min-height: 2.75rem;
   padding: 0.5rem 1.125rem;
-  border: 1px solid transparent;
-  border-radius: 2px;
+  border: 0;
+  border-radius: var(--control);
   font-weight: 500;
   line-height: 1.2;
   text-decoration: none;
   white-space: nowrap;
-  transition:
-    background-color 160ms,
-    border-color 160ms;
+  transition: background-color 160ms;
 }
 .button.primary {
   background: var(--paper);
@@ -134,11 +137,10 @@ button:disabled {
   background: #fff;
 }
 .button.quiet {
-  background: transparent;
-  border-color: #73776e;
+  background: var(--fill);
 }
 .button.quiet:hover:not(:disabled) {
-  border-color: var(--ink);
+  background: var(--fill-strong);
 }
 .button:active:not(:disabled) {
   translate: 0 1px;
@@ -164,6 +166,7 @@ button:disabled {
   width: 2.75rem;
   height: 2.75rem;
   border: 0;
+  border-radius: var(--control);
   background: none;
   font-size: 1.25rem;
 }
@@ -185,9 +188,9 @@ textarea {
   width: 100%;
   min-height: 2.75rem;
   padding: 0.5rem 0.75rem;
-  border: 1px solid #73776e;
-  border-radius: 2px;
-  background: var(--press);
+  border: 0;
+  border-radius: var(--control);
+  background: var(--fill);
   color: var(--ink);
   font-size: 1rem;
   caret-color: var(--verdigris);
@@ -201,7 +204,13 @@ textarea {
 input:hover,
 select:hover,
 textarea:hover {
-  border-color: var(--soft);
+  background: var(--fill-strong);
+}
+select {
+  border-right: 0.5rem solid transparent;
+}
+select option {
+  background: var(--plate);
 }
 ::placeholder {
   color: var(--soft);
@@ -240,8 +249,8 @@ textarea:hover {
   aspect-ratio: 1;
 }
 .seal-large .band {
-  stroke-width: 0.7;
-  stroke-opacity: 0.82;
+  stroke-width: 0.9;
+  stroke-opacity: 0.75;
   animation: engrave 1.5s var(--out) backwards;
 }
 .seal-large .band-1 {
@@ -255,9 +264,6 @@ textarea:hover {
 .seal-large .band-3 {
   animation-delay: 240ms;
   --from: 110deg;
-}
-.bit {
-  fill: #2c2f2a;
 }
 @keyframes engrave {
   from {
@@ -287,34 +293,36 @@ textarea:hover {
   gap: 1rem 2.5rem;
   padding: 0.75rem var(--edge);
   background: var(--press);
-  border-bottom: 1px solid var(--rule);
 }
 .bar a {
   text-decoration: none;
 }
 .bar nav {
   display: flex;
-  gap: 1.75rem;
+  gap: 0.25rem;
   margin-right: auto;
 }
 .bar nav a {
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
-  min-height: 2.75rem;
+  min-height: 2.5rem;
+  padding: 0 0.875rem;
+  border-radius: var(--control);
   color: var(--soft);
+  transition: background-color 160ms;
 }
 .bar nav a:hover,
 .bar nav a[aria-current] {
   color: var(--ink);
 }
 .bar nav a[aria-current] {
-  box-shadow: inset 0 -2px var(--ink);
+  background: var(--fill);
 }
 .count {
   min-width: 1.375rem;
   padding: 0 0.375rem;
-  border-radius: 2px;
+  border-radius: 99px;
   background: var(--paper);
   color: var(--press);
   font-size: 0.8125rem;
@@ -335,8 +343,7 @@ textarea:hover {
   text-align: center;
 }
 .boot .button {
-  border-color: var(--soft);
-  background: none;
+  background: var(--fill);
 }
 
 /* Landing */
@@ -383,9 +390,12 @@ textarea:hover {
 .privacy {
   display: grid;
   grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+  padding: 0 var(--edge);
 }
 .privacy > div {
-  padding: clamp(3.5rem, 8vw, 7rem) var(--edge);
+  padding: clamp(1.75rem, 4vw, 3.5rem);
+  border-radius: calc(var(--card) * 1.4);
 }
 .privacy h2 {
   margin-bottom: 2.5rem;
@@ -404,9 +414,11 @@ textarea:hover {
   color: var(--paper);
 }
 .you .level {
+  background: rgb(142 47 23 / 0.1);
   color: #8e2f17;
 }
 .you .level-warning {
+  background: rgb(109 81 8 / 0.12);
   color: #6d5108;
 }
 .you .level-note,
@@ -416,7 +428,7 @@ textarea:hover {
 }
 .privacy-title {
   max-width: 22ch;
-  margin: 0.5rem 0 2rem;
+  margin: 0.75rem 0 2rem;
   font: 400 1.75rem/1.2 var(--serif);
 }
 .you dl > div,
@@ -424,32 +436,34 @@ textarea:hover {
   display: grid;
   grid-template-columns: 7.5rem minmax(0, 1fr);
   gap: 1rem;
-  padding: 0.75rem 0;
-  border-top: 1px solid #c5c2b7;
+  padding: 0.5rem 0;
 }
 .you dt {
   color: #55574f;
 }
 .model {
-  background: #000;
+  background: var(--plate);
 }
 .payload {
   margin-bottom: 2rem;
   font: 400 0.8125rem/1.6 var(--mono);
 }
 .payload > div {
-  padding: 0.375rem 0;
-  border-color: #2a2c28;
+  padding: 0.3125rem 0;
 }
 .payload dt {
   color: var(--soft);
   font-size: inherit;
 }
+.masked {
+  display: flex;
+  white-space: nowrap;
+}
 .masked s {
-  display: inline-block;
-  max-width: 100%;
+  flex: 0 1 auto;
   margin-right: 0.75rem;
   overflow: hidden;
+  border-radius: 0.25rem;
   background: var(--paper);
   color: transparent;
   text-decoration: none;
@@ -475,8 +489,7 @@ textarea:hover {
   grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
   align-items: baseline;
   gap: 0.5rem 2rem;
-  padding: 1.75rem 0;
-  border-top: 1px solid var(--rule);
+  padding: 1.5rem 0;
 }
 .process h3 {
   font-size: clamp(1.75rem, 3vw, 2.5rem);
@@ -521,7 +534,7 @@ textarea:hover {
   top: 5.25rem;
   bottom: 0.25rem;
   left: 2.5rem;
-  border-left: 1px solid var(--soft);
+  border-left: 1px solid var(--rule);
 }
 .links .seal {
   width: 5rem;
@@ -588,11 +601,11 @@ footer a {
   padding: 2.5rem var(--edge) 6rem;
 }
 .console h2 {
-  font-size: 1.625rem;
+  font: 600 1.375rem/1.3 var(--sans);
+  letter-spacing: -0.015em;
 }
 .console h3 {
-  font-size: 1.25rem;
-  line-height: 1.3;
+  font: 600 1.125rem/1.35 var(--sans);
   letter-spacing: -0.01em;
 }
 .page-head {
@@ -631,15 +644,19 @@ footer a {
   gap: 0.5rem 1.5rem;
   margin: 1rem 0;
   padding: 0.75rem 1rem;
-  border: 1px solid var(--rust);
-  border-radius: 2px;
+  border-radius: var(--control);
+  background: rgb(240 136 110 / 0.14);
 }
 .console main > .alert {
   margin: 0 0 2rem;
 }
 .agent {
-  padding: 1.5rem;
+  padding: 1.75rem;
+  border-radius: var(--card);
   background: var(--plate);
+}
+.agent h2 {
+  margin-bottom: 1rem;
 }
 .agent-form {
   display: flex;
@@ -653,10 +670,75 @@ footer a {
 .agent-form select {
   min-width: 8rem;
 }
+.inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 1rem;
+  margin: 1rem 0;
+}
+.inline-form label {
+  flex: 0 1 20rem;
+}
+.console section > .actions,
+.console section > .code + .code {
+  margin-top: 1rem;
+}
+.workspaces .hint {
+  margin: 0;
+}
+.workspaces {
+  max-width: 44rem;
+}
+.workspaces li {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.5rem 0;
+  overflow-wrap: anywhere;
+}
+.engine-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  max-width: 44rem;
+  margin: 1rem 0;
+}
+.console section > h3 {
+  margin: 2rem 0 0.5rem;
+}
+@media (max-width: 40rem) {
+  .engine-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.engine-form .check {
+  display: flex;
+  gap: 0.75rem;
+  align-items: start;
+}
+.engine-form .check input {
+  width: auto;
+  min-height: 0;
+  margin-top: 0.3rem;
+}
+.engine-form .wide-field {
+  grid-column: 1 / -1;
+}
+.engine-form .button {
+  justify-self: start;
+}
+.tests {
+  display: grid;
+  gap: 0.25rem;
+  margin: 1rem 0;
+}
+.tests > div {
+  display: grid;
+  grid-template-columns: 10rem minmax(0, 1fr);
+}
 .run {
-  margin-top: 1.5rem;
-  padding-top: 1.5rem;
-  border-top: 1px solid var(--rule);
+  margin-top: 2rem;
 }
 .run-summary {
   max-width: 44rem;
@@ -685,26 +767,43 @@ summary:hover {
   color: var(--ink);
 }
 .level {
+  display: inline-block;
+  width: fit-content;
+  padding: 0.125rem 0.625rem;
+  border-radius: 99px;
+  background: var(--fill);
   color: var(--soft);
-  font-size: 0.875rem;
+  font-size: 0.8125rem;
   font-weight: 500;
+  line-height: 1.5;
+}
+.level-wait {
+  background: var(--paper);
+  color: var(--press);
 }
 .level-error {
+  background: rgb(240 136 110 / 0.16);
   color: var(--rust);
 }
 .level-warning {
+  background: rgb(220 180 92 / 0.15);
   color: var(--ochre);
 }
 .proposal {
   display: grid;
   grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
   gap: 1.5rem 3rem;
-  padding: 2rem 0;
-  border-top: 1px solid var(--rule);
+  padding: 1.75rem;
+  border-radius: var(--card);
+  background: var(--plate);
+}
+.proposal + .proposal,
+.ticket + .ticket {
+  margin-top: 1rem;
 }
 .proposal h3 {
-  margin: 0.25rem 0 0.5rem;
-  font-size: 1.5rem;
+  margin: 0.75rem 0 0.375rem;
+  font-size: 1.375rem;
 }
 .proposal code,
 .ticket code {
@@ -748,23 +847,25 @@ summary:hover {
   width: auto;
 }
 .rows {
-  border-bottom: 1px solid var(--rule);
+  padding: 0.5rem;
+  border-radius: var(--card);
+  background: var(--plate);
 }
 .row {
   display: grid;
-  grid-template-columns: 5rem minmax(0, 1fr) minmax(7rem, 18rem);
+  grid-template-columns: 5.5rem minmax(0, 1fr) minmax(7rem, 18rem);
   align-items: baseline;
   gap: 0.25rem 1.5rem;
   width: 100%;
-  padding: 1rem 0.5rem;
+  padding: 0.75rem 1.25rem;
   border: 0;
-  border-top: 1px solid var(--rule);
+  border-radius: calc(var(--card) - 0.5rem);
   background: none;
   text-align: left;
   transition: background-color 160ms;
 }
 .row:hover {
-  background: var(--plate);
+  background: var(--fill);
 }
 .row:focus-visible {
   outline-offset: -2px;
@@ -786,6 +887,7 @@ summary:hover {
 }
 .row-side {
   display: grid;
+  justify-items: end;
   color: var(--soft);
   font-size: 0.875rem;
   text-align: right;
@@ -801,11 +903,13 @@ summary:hover {
   display: grid;
   grid-template-columns: 5rem minmax(0, 1fr) auto;
   gap: 1rem 1.5rem;
-  padding: 1.75rem 0;
-  border-top: 1px solid var(--rule);
+  padding: 1.75rem;
+  border-radius: var(--card);
+  background: var(--plate);
 }
 .ticket-id {
-  font: 400 1.25rem/1.3 var(--serif);
+  margin-bottom: 0.5rem;
+  font-weight: 600;
 }
 .ticket dl {
   margin-top: 1rem;
@@ -822,7 +926,8 @@ summary:hover {
   flex-wrap: wrap;
   align-items: center;
   gap: 1.5rem;
-  padding: 1.5rem;
+  padding: 1.75rem;
+  border-radius: var(--card);
   background: var(--plate);
 }
 .verdict > div {
@@ -877,7 +982,7 @@ summary:hover {
   top: 3.25rem;
   bottom: 0.25rem;
   left: 1.5rem;
-  border-left: 1px solid #73776e;
+  border-left: 1px solid var(--rule);
 }
 .chain-detail {
   max-width: 60rem;
@@ -892,23 +997,23 @@ summary:hover {
   font-size: 0.875rem;
 }
 .code {
-  border: 1px solid var(--rule);
-  border-radius: 2px;
+  overflow: hidden;
+  border-radius: var(--card);
+  background: var(--plate);
 }
 .code figcaption {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 0 1rem;
-  padding: 0.5rem 1rem;
-  border-bottom: 1px solid var(--rule);
+  padding: 0.75rem 1.25rem 0;
   color: var(--soft);
   font-size: 0.875rem;
 }
 .code pre {
   max-height: 20rem;
   overflow: auto;
-  padding: 1rem;
+  padding: 0.75rem 1.25rem 1.25rem;
   line-height: 1.7;
   white-space: pre-wrap;
 }
@@ -917,6 +1022,12 @@ summary:hover {
   grid-template-columns: 1fr 1fr;
   gap: 1.5rem;
   align-items: start;
+}
+.console section.pair > .code {
+  margin: 0;
+}
+.sheet .code {
+  background: var(--fill);
 }
 .console section > p + .button,
 .console section > p + .code {
@@ -932,14 +1043,12 @@ summary:hover {
   grid-template-rows: auto 1fr auto;
   width: min(100%, 25rem);
   background: var(--plate);
-  border-left: 1px solid var(--rule);
 }
 .chat header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 0.75rem 0.5rem 0.75rem 1.25rem;
-  border-bottom: 1px solid var(--rule);
 }
 .chat h2 {
   font-size: 1.375rem;
@@ -968,19 +1077,18 @@ summary:hover {
 .cites button {
   min-height: 2rem;
   padding: 0 0.625rem;
-  border: 1px solid #73776e;
-  border-radius: 2px;
-  background: none;
+  border: 0;
+  border-radius: 99px;
+  background: var(--fill);
   font: 400 0.8125rem/1 var(--mono);
 }
 .cites button:hover:not(:disabled) {
-  border-color: var(--ink);
+  background: var(--fill-strong);
 }
 .chat form {
   display: grid;
   gap: 0.75rem;
   padding: 1.25rem;
-  border-top: 1px solid var(--rule);
 }
 @media (min-width: 75rem) {
   .with-chat > main,
@@ -995,8 +1103,8 @@ dialog {
   max-height: calc(100dvh - 2rem);
   padding: 0;
   overflow: auto;
-  border: 1px solid #73776e;
-  border-radius: 2px;
+  border: 0;
+  border-radius: var(--card);
   background: var(--plate);
   color: var(--ink);
 }
@@ -1028,7 +1136,7 @@ dialog::backdrop {
   justify-items: center;
   padding: 2.5rem 1.5rem;
   border: 1px dashed var(--soft);
-  border-radius: 2px;
+  border-radius: var(--card);
   text-align: center;
   cursor: pointer;
 }
@@ -1068,7 +1176,7 @@ dialog::backdrop {
     order: 3;
     width: 100%;
     margin: 0 calc(var(--edge) * -1);
-    padding: 0 var(--edge);
+    padding: 0.375rem var(--edge);
     box-sizing: content-box;
     overflow-x: auto;
     scrollbar-width: none;
@@ -1130,7 +1238,7 @@ dialog::backdrop {
   }
   .console .bar nav {
     justify-content: space-between;
-    gap: 0.875rem;
+    gap: 0;
     font-size: 0.9375rem;
   }
   .row,
@@ -1138,15 +1246,24 @@ dialog::backdrop {
     grid-template-columns: minmax(0, 1fr);
   }
   .row-side {
+    justify-items: start;
     text-align: left;
   }
   .filters,
   .filters input {
     width: 100%;
   }
-  .agent {
-    margin-inline: calc(var(--edge) * -1);
-    padding-inline: var(--edge);
+  .agent,
+  .proposal,
+  .ticket,
+  .verdict {
+    padding: 1.25rem;
+  }
+  .row {
+    padding-inline: 0.75rem;
+  }
+  .console .bar nav a {
+    padding: 0 0.5rem;
   }
   .agent-form .button {
     width: 100%;
