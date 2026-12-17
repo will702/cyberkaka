@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -87,6 +87,59 @@ it("pairs once, with a fresh passkey check, and stops when revoked", async () =>
   expect(await verifyChain(proof.entries, proof.state)).toMatchObject({ ok: true });
   expect(JSON.stringify(proof)).not.toContain(s.me.key);
 });
+it("shows every file, and warns about those that run by themselves", async () => {
+  const s = await setup();
+  const w = await s.repo.work(s.commit);
+  await w.edit([{ path: ".github/workflows/x.yml", content: "on: push" }, { path: "a", content: null }, { path: "b\u202ec", content: "x" }]);
+  await w.commit("xenon/f", "more");
+  const { plan, diff } = await s.make().propose("shop", "xenon/f");
+  expect(plan).toMatch(/CAREFUL[^\n]*\n  A \.github\/workflows\/x\.yml\n\nFiles changed: 4\n/);
+  expect(plan).toContain("\n  D a\n");
+  expect(plan).toContain('  A "b');
+  expect(diff).toContain("+on: push");
+  expect((await s.jobs())[0].steps[0].plan).toBe(plan);
+});
+it("refuses a signed push that nobody asked for on this machine", async () => {
+  const s = await setup(), r = s.make();
+  const { job } = await r.propose("shop", "xenon/f");
+  await s.approve(job);
+  rmSync(join(s.home, "asked"), { recursive: true });
+  await r.once();
+  expect(await s.live()).toBeUndefined();
+  expect(s.logs.join()).toContain("Nobody asked");
+});
+it("leaves a job to the runner that asked for it", async () => {
+  const s = await setup(), r = s.make();
+  const { code } = await read(await s.web.go("jobs/pair", { name: "other" }));
+  const other = await read(await s.post("pair", { code }));
+  const { job } = await r.propose("shop", "xenon/f");
+  await s.approve(job);
+  expect((await read(await s.post("claim", {}, other.key))).step).toBeNull();
+  const dies: Call = async (what, body) => (what === "finish" ? Promise.reject(Error("killed")) : s.call(what, body));
+  await s.make(dies).once();
+  s.h.db.exec("UPDATE steps SET lease=1");
+  expect((await read(await s.post("unknown", {}, other.key))).steps).toEqual([]);
+  expect((await s.post("settle", { job, n: 0, happened: false, evidence: "x" }, other.key)).status).toBe(403);
+  // Once that runner is gone, another one may look.
+  await s.web.go("jobs/revoke", { id: s.me.id });
+  expect((await read(await s.post("unknown", {}, other.key))).steps).toHaveLength(1);
+});
+it("calls a push that broke off unknown, not failed", async () => {
+  const s = await setup(), r = s.make();
+  const { job } = await r.propose("shop", "xenon/f");
+  await s.approve(job);
+  // The remote disappears between the last check and the push.
+  await s.make(async (what, body) => {
+    const out = await s.call(what, body);
+    if (what === "authorize") renameSync(s.remote, s.remote + ".away");
+    return out;
+  }).once();
+  expect((await s.jobs())[0].status).toBe("running");
+  renameSync(s.remote + ".away", s.remote);
+  s.h.db.exec("UPDATE steps SET lease=1");
+  await r.recover();
+  expect((await s.jobs())[0].status).toBe("failed");
+});
 it("pushes only after approval, and only once", async () => {
   const s = await setup(), r = s.make();
   const { job } = await r.propose("shop", "xenon/f");
@@ -137,6 +190,7 @@ it("refuses everything a dishonest server can forge", async () => {
     ["another remote", { ...step, plan, repository: join(s.top, "elsewhere.git") }, { approval }],
     ["an action it does not know", { ...step, action: "deploy" }, { approval }],
     ["another job", { ...step, job: "other" }, { approval }],
+    ["a hidden file", { ...step, plan: step.plan.replace("  A fix", "  A README.md") }, { approval }],
   ];
   for (const [name, given, answer] of lies) {
     const asked: string[] = [];
@@ -147,6 +201,13 @@ it("refuses everything a dishonest server can forge", async () => {
     expect(asked, name).not.toContain("authorize");
     expect(await s.live(), name).toBeUndefined();
   }
+  // Even a plan that was asked for and signed has to match the commit.
+  const hiding = step.plan.replace("  A fix", "  A README.md"),
+    hash = await sha256(hiding);
+  writeFileSync(join(s.home, "asked", hash), "");
+  const signed = await sign(approvalText({ ...a, plan: hash }), s.key);
+  await s.make(async (what) => (what === "claim" ? { step: { ...step, plan: hiding } } : what === "approval" ? { approval: signed } : { ok: true })).once();
+  expect(await s.live()).toBeUndefined();
   // The real one works, but this machine will not use it twice even if the server says yes.
   const replay: Call = async (what) => (what === "claim" ? { step } : what === "approval" ? { approval } : { ok: true });
   await s.make(replay).once();

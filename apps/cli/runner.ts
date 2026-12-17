@@ -24,7 +24,9 @@ const post = (url: string, key?: string): Call => async (step, body) => {
   if (!res.ok) throw Error(out.error ?? "The server answered " + res.status + ".");
   return out;
 };
-const note = (line: string) => process.stderr.write(line + "\n");
+/** Without control characters: a file in a diff could otherwise rewrite the screen. */
+const note = (line: string) =>
+  process.stderr.write(line.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, "?") + "\n");
 export async function runner([cmd, ...args]: string[]): Promise<unknown> {
   if (cmd === "pair" && args.length === 1) {
     let code = process.env.XENON_PAIR_CODE;
@@ -69,7 +71,9 @@ export async function runner([cmd, ...args]: string[]): Promise<unknown> {
   const boss = supervisor({ me, call: post(me.url, me.key), home, projects: projects(), token, log: note });
   if (cmd === "push") {
     if (args.length !== 2) throw Error(usage);
-    return { ...(await boss.propose(args[0], args[1])), next: "Approve it in Connect while `xenon runner start` is running." };
+    const { plan, diff, ...asked } = await boss.propose(args[0], args[1]);
+    note(diff + "\n" + plan + "\n");
+    return { ...asked, next: "Approve it in Connect while `xenon runner start` is running." };
   }
   const problem = await available();
   if (problem) note(problem + " Pushes work, but no code can run.");

@@ -93,7 +93,8 @@ try {
   const approve = page.getByRole("button", { name: "Approve with passkey" });
   await approve.waitFor({ timeout: 15000 });
   assert.equal(git(remote, "branch", "--list", "xenon/*"), "");
-  assert.ok((await page.locator("pre", { hasText: "Push one branch" }).innerText()).includes(commit));
+  const plan = await page.locator("pre", { hasText: "Push one branch" }).innerText();
+  assert.ok(plan.includes(commit) && plan.includes("M total.js"));
   for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "overflow at " + width);

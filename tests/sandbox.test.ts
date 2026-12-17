@@ -32,10 +32,11 @@ describe.skipIf(problem)("sandbox", { timeout: 120000 }, () => {
   }, 60000);
   it("gives code no credentials, host files, privileges or Docker socket", async () => {
     const { output } = await sh(
-      "id -u; grep -E 'CapEff|NoNewPrivs' /proc/self/status; env; ls -la /var/run/docker.sock /Users /home/*/.ssh /root 2>&1; touch /etc/x /usr/x 2>&1; cut -d' ' -f2,3 /proc/mounts; echo $SSH_AUTH_SOCK",
+      "id -u; grep -E 'CapEff|CapBnd|NoNewPrivs' /proc/self/status; env; ls -la /var/run/docker.sock /Users /home/*/.ssh /root 2>&1; touch /etc/x /usr/x 2>&1; cut -d' ' -f2,3 /proc/mounts; echo $SSH_AUTH_SOCK",
     );
     expect(output).toMatch(/^65532\n/);
     expect(output).toMatch(/CapEff:\s+0{16}/);
+    expect(output).toMatch(/CapBnd:\s+0{16}/);
     expect(output).toMatch(/NoNewPrivs:\s+1/);
     expect(output).not.toMatch(/host-secret-value|XENON|SSH_AUTH|virtiofs|fakeowner/);
     expect(output).toContain("cannot access '/var/run/docker.sock'");

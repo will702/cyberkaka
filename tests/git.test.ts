@@ -3,7 +3,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, sym
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { openRepo, remote } from "../packages/runner/git.ts";
+import { exec } from "../packages/runner/exec.ts";
+import { credentials, openRepo, remote } from "../packages/runner/git.ts";
 let top: string, source: string;
 const sh = (cwd: string, ...args: string[]) =>
   execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -41,7 +42,7 @@ it("edits, searches and commits without running anything from the repository", a
   const repo = await openRepo(join(top, "own.git"), source);
   const w = await repo.work(await repo.fetch());
   expect(await w.list()).toEqual([".gitattributes", "app.js", "hidden.txt", "link", "run.sh"]);
-  expect(await w.search("CONST a")).toEqual(["app.js:1:const a = 1;"]);
+  expect(await w.search("CONST a")).toEqual([{ path: "app.js", line: 1, text: "const a = 1;" }]);
   expect(await w.search("$(touch x) -e")).toEqual([]);
   // Nothing is hidden from the sandbox or rewritten on the way.
   const tar = (await w.tar()).toString("latin1");
@@ -97,7 +98,7 @@ it("does not overwrite a branch that moved", async () => {
 it("pushes one exact commit, only over the state that was approved", async () => {
   const origin = join(top, "origin.git");
   sh(top, "clone", "-q", "--bare", source, origin);
-  const repo = await openRepo(join(top, "own.git"), source, { token: "synthetic-token" });
+  const repo = await openRepo(join(top, "own.git"), source, { token: { host: "example.com", value: "synthetic-token" } });
   const start = await repo.fetch();
   const save = async (from: string, file: string) => {
     const w = await repo.work(from);
@@ -109,7 +110,8 @@ it("pushes one exact commit, only over the state that was approved", async () =>
   expect(await repo.live(origin, "xenon/p")).toBeUndefined();
   await repo.push(origin, "xenon/p", one);
   expect(await repo.live(origin, "xenon/p")).toBe(one);
-  await expect(repo.push(origin, "xenon/p", two)).rejects.toThrow("push failed");
+  expect(await repo.push(origin, "xenon/p", two)).toBe(false);
+  await expect(repo.push(join(top, "gone.git"), "xenon/p", two)).rejects.toThrow("push failed");
   await repo.push(origin, "xenon/p", two, one);
   await expect(repo.push(origin, "xenon/p", one, two)).rejects.toThrow("drop commits");
   await expect(repo.push(origin, "main", two, start)).rejects.toThrow("xenon/*");
@@ -118,8 +120,26 @@ it("pushes one exact commit, only over the state that was approved", async () =>
   // The token is not saved anywhere. grep exits with 1 when it finds nothing.
   expect(() => execFileSync("grep", ["-r", "synthetic-token", repo.dir])).toThrow(expect.objectContaining({ status: 1 }));
 });
+it("sends the token to one host only", () => {
+  const token = { host: "github.com", value: "synthetic" };
+  expect(credentials("https://github.com/a/b.git", token).GIT_CONFIG_KEY_0).toBe("http.https://github.com/.extraHeader");
+  for (const where of ["https://example.com/a", "https://github.com.example.com/a", "https://github.com:8443/a", "/local/github.com"])
+    expect(credentials(where, token), where).toEqual({});
+  expect(credentials("https://github.com/a")).toEqual({});
+});
 it("keeps its copy private", async () => {
   const repo = await openRepo(join(top, "own.git"), source);
   expect(existsSync(join(repo.dir, "hooks"))).toBe(false);
   expect(execFileSync("stat", [process.platform === "darwin" ? "-f%Lp" : "-c%a", repo.dir], { encoding: "utf8" }).trim()).toBe("700");
+});
+it("stops helpers along with the program, and keeps both ends of long output", async () => {
+  const file = join(top, "late");
+  const r = await exec("sh", ["-c", `(sleep 2; touch '${file}') & wait`], { ms: 300 });
+  expect(r.code).toBe(-1);
+  await new Promise((done) => setTimeout(done, 2500));
+  expect(existsSync(file)).toBe(false);
+  const long = await exec("sh", ["-c", "echo START; yes | head -c 3000000; echo END"], { max: 1000 });
+  expect(long.out.length).toBe(1000);
+  expect(String(long.out)).toMatch(/^START[\s\S]*END\n$/);
+  expect(long.cut).toBe(3000000 + 10 - 1000);
 });

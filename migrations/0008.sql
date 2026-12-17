@@ -4,3 +4,5 @@ CREATE TABLE runners (
  created INTEGER NOT NULL, seen INTEGER
 );
 CREATE INDEX runners_space ON runners(space);
+-- The runner that asked for a job. Only it has the commits and can read the live state.
+ALTER TABLE jobs ADD COLUMN runner TEXT;

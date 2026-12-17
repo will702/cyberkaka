@@ -20,7 +20,7 @@ These are code boundaries. The control plane, policy engine, gateway and triage 
 | Jobs and approvals | `packages/jobs`, `apps/api/jobs.ts` | Leased steps, signed single-use approvals |
 | Accounts | `apps/api/account.ts` | Passkeys, sessions, workspaces per account |
 | Evidence store | D1 and R2, or SQLite and files | Reports, state, ledger |
-| Runner | Stage 3, `apps/cli` | Supervisor and sandbox |
+| Runner | `packages/runner`, `apps/cli/runner.ts`, `apps/api/runner.ts` | Supervisor, sandbox, code tools |
 
 ## Durable execution (Stage 2)
 
@@ -42,9 +42,19 @@ A checkpoint lists `[ID, entry, hash]` for each account ledger that changed. The
 
 ## Approvals
 
-The text of an approval lists user, workspace, job, step, action, repository, domain, environment, base and target commit, plan hash, expiry and a random ID. Its hash is the passkey challenge, so the signature covers all of it. The runner will check that signature against a passkey pinned when it was paired.
+The text of an approval lists user, workspace, job, step, action, repository, domain, environment, base and target commit, plan hash, expiry and a random ID. Its hash is the passkey challenge, so the signature covers all of it. The runner checks that signature against a passkey pinned when it was paired.
 
 Just before acting, the holder of a step reads the live state and calls `authorize`. It returns true once per approval, and only if the live state, plan, lease, job, workspace owner and passkey all still match. After that, a lost runner leaves the step `unknown` until someone reads the live state.
+
+## Runner (Stage 3)
+
+- **Supervisor:** holds the Git token and the runner key. It keeps a bare copy of each repository without hooks, filters or repository settings, and never checks files out on the host.
+- **Edits** are recorded in that copy first, then written to the sandbox. Commits use only the recorded edits, so a build script cannot change one.
+- **Sandbox:** a memory-backed volume and one new container per command. There is no fallback to running on the host.
+- **Evidence:** tests and scans each get a new sandbox with the recorded files. The repository cannot tell the scanners what to skip.
+- **Network:** none. An install sees only the package files and gets an internal network whose only exit is a proxy that tunnels to the listed hosts on port 443.
+- **Push:** the runner proposes it, a person signs it, and the runner checks signature, plan, local commit and live branch. It writes the nonce to disk before acting. If the result is unclear it reads the remote, and never pushes again by itself.
+- **Pairing** trusts the server once, for the list of passkeys. Pair again after adding one.
 
 # Decision records
 
@@ -65,3 +75,9 @@ Checking WebAuthn answers means parsing CBOR, COSE keys and several signature fo
 
 ## 6. P-256 for checkpoints
 Sigstore's log rejects plain Ed25519 for hashed entries, and WebCrypto has P-256 everywhere Xenon runs. One key signs both the Git copy and the log entry.
+
+## 7. Plain Docker for the sandbox
+Docker is what people already have, on every system the CLI supports. gVisor or a micro virtual machine would isolate better, but they need Linux setup that most users cannot do. Cost: containers share a kernel, and we say so.
+
+## 8. Our own small egress proxy
+Docker cannot limit a network to named hosts. The proxy is 20 lines in a container with the same restrictions, instead of a second image to trust and update.

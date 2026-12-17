@@ -158,7 +158,7 @@ export async function openSandbox(base: string, limits: Partial<Limits> = {}) {
     const name = keeper.replace("-keeper", "-proxy");
     await must([
       "network", "create", "--internal", ...tags(id),
-      "--opt", "com.docker.network.bridge.gateway_mode_ipv4=isolated", volume,
+      "--ipv6=false", "--opt", "com.docker.network.bridge.gateway_mode_ipv4=isolated", volume,
     ]);
     const close = async () => {
       await docker(["rm", "-f", name]);
@@ -191,6 +191,13 @@ export async function openSandbox(base: string, limits: Partial<Limits> = {}) {
       await inside(["sh", "-c", 'mkdir -p -- "$(dirname -- "$1")" && cat > "$1"', "sh", "./" + path], {
         input: content,
       });
+    },
+    /** Copy in everything another sandbox holds. It cannot be changed from here. */
+    async copy(from: { id: string }) {
+      await must([
+        "run", "--name", volume + "-copy", ...cage(id, l), "--network", "none", "-v", mount,
+        "-v", "xenon-" + from.id + ":/from:nocopy,ro", "--entrypoint", "cp", base, "-a", "/from/.", "/work/",
+      ], { ms: 10 * 60000 });
     },
     async remove(path: string) {
       await inside(["rm", "-f", "--", "./" + safePath(path)]);

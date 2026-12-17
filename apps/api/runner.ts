@@ -19,10 +19,12 @@ const at = z.object({ job: z.string().max(100), n: z.number().int().min(0) });
 const proposal = z.object({
   action: z.enum(["push"]),
   repository: z.string().min(1).max(500),
-  plan: z.string().min(1).max(5000),
+  plan: z.string().min(1).max(50000),
   base: commit,
   target: commit,
 });
+/** A runner settles what it asked for, or what a runner that is gone left behind. */
+const mine = "(j.runner=? OR NOT EXISTS(SELECT 1 FROM runners WHERE id=j.runner))";
 const live = z.object({
   repository: z.string(),
   domain: z.string(),
@@ -83,7 +85,7 @@ runner.post("/:step", async (c) => {
     await sweep(db, me.space, now);
     const job = await create(db, me.space, {
       kind: p.action, repository: p.repository, domain: "", environment: "",
-      steps: [{ action: p.action, plan: p.plan }], ms: 86400000,
+      steps: [{ action: p.action, plan: p.plan }], ms: 86400000, runner: me.id,
     }, now);
     if (!job) throw refuse("This workspace has too many open jobs.", 409);
     await prepare(db, { job, n: 0, space: me.space }, p);
@@ -94,15 +96,20 @@ runner.post("/:step", async (c) => {
     await sweep(db, me.space, now);
     const { results } = await db
       .prepare(
-        "SELECT s.job,s.n,s.action,s.plan,s.base,s.target,j.repository FROM steps s JOIN jobs j ON j.id=s.job WHERE s.space=? AND s.status='unknown'",
+        "SELECT s.job,s.n,s.action,s.plan,s.base,s.target,j.repository FROM steps s JOIN jobs j ON j.id=s.job WHERE s.space=? AND s.status='unknown' AND " + mine,
       )
-      .bind(me.space)
+      .bind(me.space, me.id)
       .all();
     return c.json({ steps: results });
   }
   const { job, n } = at.parse(body);
   if (step === "settle") {
     const input = z.object({ happened: z.boolean(), evidence: z.string().max(2000) }).parse(body);
+    const own = await db
+      .prepare("SELECT 1 FROM jobs j WHERE j.id=? AND j.space=? AND " + mine)
+      .bind(job, me.space, me.id)
+      .first();
+    if (!own) throw refuse("Another runner asked for that job.", 403);
     return c.json({ ok: await settle(db, { job, n, space: me.space }, input.happened, input.evidence) });
   }
   const held = await db

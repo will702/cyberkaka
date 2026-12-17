@@ -141,6 +141,17 @@ export function Landing({ state, ledger }: { state: View; ledger?: Ledger }) {
                   : "There are no accounts. A cookie in this browser is the only way into your workspace, and it expires after 30 days."}
               </dd>
             </div>
+            {state.accounts && (
+              <div>
+                <dt>A container is not a virtual machine.</dt>
+                <dd>
+                  A runner keeps untrusted code in a container without network
+                  or credentials. It still shares a kernel with the system that
+                  runs Docker, so a kernel flaw could let code out. Use a
+                  separate machine for code you do not trust at all.
+                </dd>
+              </div>
+            )}
           </dl>
         </section>
 
@@ -234,6 +245,14 @@ function Privacy({ state, finding }: { state: View; finding: Finding }) {
               ? "The chosen model cannot run now, so nothing is sent."
               : "It goes to " + state.engine.name + "."}
         </p>
+        {state.accounts && (
+          <p>
+            Work on code is separate. A runner does it on your own machine, and
+            a coding agent sees a repository only if you allow that repository
+            there. This server sees the file names in a push you approve, never
+            the code.
+          </p>
+        )}
       </div>
     </section>
   );

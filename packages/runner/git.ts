@@ -21,8 +21,20 @@ export function remote(where: string) {
     throw Error("Use an https address without a password, or a full folder path.");
   return url.href;
 }
+/** Sent to this host only. */
+export type Token = { host: string; value: string };
 export type Change = { path: string; content: string | Buffer | null };
-export async function openRepo(dir: string, source: string, o: { token?: string } = {}) {
+/** The token travels in the environment: arguments are visible to other programs. */
+export const credentials = (where: string, token?: Token): NodeJS.ProcessEnv =>
+  token && where.startsWith("https:") && new URL(where).host === token.host
+    ? {
+        GIT_CONFIG_COUNT: "1",
+        GIT_CONFIG_KEY_0: `http.https://${token.host}/.extraHeader`,
+        GIT_CONFIG_VALUE_0:
+          "Authorization: Basic " + Buffer.from("x-access-token:" + token.value).toString("base64"),
+      }
+    : {};
+export async function openRepo(dir: string, source: string, o: { token?: Token } = {}) {
   remote(source);
   const env = (index?: string): NodeJS.ProcessEnv => ({
     PATH: process.env.PATH,
@@ -37,16 +49,7 @@ export async function openRepo(dir: string, source: string, o: { token?: string 
     GIT_COMMITTER_EMAIL: "xenon@localhost",
     ...(index ? { GIT_INDEX_FILE: index } : {}),
   });
-  /** The token travels in the environment: arguments are visible to other programs. */
-  const signed = (where: string) =>
-    o.token && where.startsWith("https:")
-      ? {
-          GIT_CONFIG_COUNT: "1",
-          GIT_CONFIG_KEY_0: `http.${new URL(where).origin}/.extraHeader`,
-          GIT_CONFIG_VALUE_0:
-            "Authorization: Basic " + Buffer.from("x-access-token:" + o.token).toString("base64"),
-        }
-      : {};
+  const signed = (where: string) => credentials(where, o.token);
   const run = (args: string[], x: Options = {}) =>
     exec(
       "git",
@@ -110,7 +113,7 @@ export async function openRepo(dir: string, source: string, o: { token?: string 
         tree: () => tree,
         /** Every file, as a tar stream for the sandbox. */
         tar: (prefix = "", paths: string[] = []) =>
-          git(["archive", "--format=tar", "--prefix=" + prefix, tree, "--", ...paths], { max: 1 << 30 }),
+          git(["archive", "--format=tar", "--prefix=" + prefix, tree, "--", ...paths.map((p) => ":(literal)" + p)], { max: 1 << 30 }),
         async list(under = "") {
           const path = under ? [":(literal)" + safePath(under)] : [];
           return (await git(["ls-tree", "-r", "-z", "--name-only", tree, "--", ...path]))
@@ -130,11 +133,18 @@ export async function openRepo(dir: string, source: string, o: { token?: string 
           if (!words || words.length > 200 || /[\0\n]/.test(words)) throw Error("That search is not valid.");
           const path = under ? [":(literal)" + safePath(under)] : [];
           const r = await run(
-            ["grep", "-n", "-I", "-F", "-i", "--no-textconv", "-m", "20", "-e", words, tree, "--", ...path],
+            ["grep", "-n", "-z", "-I", "-F", "-i", "--no-textconv", "-m", "20", "-e", words, tree, "--", ...path],
             { ms: 30000, max: 100_000 },
           );
           if (r.code > 1) throw Error("The search failed.");
-          return r.out.toString().replaceAll(tree + ":", "").split("\n").filter(Boolean).slice(0, 200);
+          return r.out
+            .toString()
+            .split("\n")
+            .filter(Boolean)
+            .slice(0, 200)
+            .map((l) => l.slice(tree.length + 1).split("\0"))
+            .filter((l) => l.length === 3)
+            .map(([path, line, text]) => ({ path, line: Number(line), text }));
         },
         /** Record edits. All of them apply, or none. `null` deletes. */
         async edit(changes: Change[]) {
@@ -178,21 +188,37 @@ export async function openRepo(dir: string, source: string, o: { token?: string 
     async live(to: string, name: string) {
       const out = await text(["ls-remote", "--", remote(to), "refs/heads/" + name], {
         env: { ...env(), ...signed(to) },
+        ms: 30000,
       });
       return /^([0-9a-f]{40})\t/.exec(out)?.[1];
     },
-    /** Push one exact commit, only if the branch there is still what was approved. */
+    /** The newest commit two commits share. */
+    shared: (a: string, b: string) => text(["merge-base", a, b]),
+    /** Which files differ, as [A, M or D, path]. */
+    async changes(from: string, to: string) {
+      const out = (await git(["diff-tree", "-r", "-z", "--no-renames", "--name-status", from, to])).toString().split("\0");
+      return Array.from({ length: out.length >> 1 }, (_, i) => [out[2 * i], out[2 * i + 1]] as const);
+    },
+    diff: async (from: string, to: string) =>
+      (await git(["diff", "--no-ext-diff", "--no-textconv", "--no-color", from, to, "--"])).toString(),
+    /**
+     * Push one exact commit, only if the branch there is still what was approved.
+     * False means the remote refused it. An error means nobody knows yet.
+     */
     async push(to: string, name: string, commit: string, expected?: string) {
       if (!branchName.test(name)) throw Error("Xenon only pushes xenon/* branches.");
       if (!/^[0-9a-f]{40}$/.test(commit)) throw Error("That commit is not valid.");
       const ref = "refs/heads/" + name;
       if (expected && (await run(["merge-base", "--is-ancestor", expected, commit])).code)
         throw Error("That push would drop commits.");
-      await git(
-        ["push", "-q", "--no-verify", "--no-follow-tags", "--recurse-submodules=no",
+      const r = await run(
+        ["push", "--porcelain", "--no-verify", "--no-follow-tags", "--recurse-submodules=no",
           `--force-with-lease=${ref}:${expected ?? ""}`, "--", remote(to), commit + ":" + ref],
-        { ms: 5 * 60000, env: { ...env(), ...signed(to) } },
+        { ms: 3 * 60000, env: { ...env(), ...signed(to) } },
       );
+      if (!r.code) return true;
+      if (/^!\t/m.test(r.out.toString())) return false;
+      throw Error("git push failed: " + r.err.trim().slice(0, 300));
     },
   };
 }

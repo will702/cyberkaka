@@ -41,7 +41,7 @@ export async function scanWork(name: Scanner, work: Work, signal?: AbortSignal):
     let command: string[];
     if (name === "semgrep") {
       await box.write("rules.yml", await rules());
-      command = ["semgrep", "scan", "--sarif", "--quiet", "--metrics=off", "--disable-version-check", "--jobs=2", "--config=../rules.yml", "."];
+      command = ["semgrep", "scan", "--sarif", "--quiet", "--metrics=off", "--disable-version-check", "--jobs=2", "--disable-nosem", "--no-git-ignore", "--config=../rules.yml", "."];
     } else {
       const cache = "--cache-dir=/work/cache";
       await run({
@@ -51,9 +51,13 @@ export async function scanWork(name: Scanner, work: Work, signal?: AbortSignal):
         env: { TMPDIR: "/work" },
         network: ["mirror.gcr.io", "ghcr.io", "pkg-containers.githubusercontent.com"],
       });
-      command = ["trivy", "fs", "--format=sarif", "--quiet", "--offline-scan", "--skip-db-update", "--skip-java-db-update", "--skip-check-update", cache, "."];
+      command = ["trivy", "fs", "--format=sarif", "--quiet", "--offline-scan", "--skip-db-update", "--skip-java-db-update", "--skip-check-update", "--config=/work/none.yaml", "--ignorefile=/work/none", cache, "."];
     }
     await box.fill(await work.tar("code/"));
+    // The code being scanned does not get to say what to skip.
+    await run({ command: ["find", "code", "-name", ".semgrepignore", "-delete"] });
+    await box.write("none.yaml", "{}");
+    await box.write("none", "");
     return scanners[name].convert(await run({ command, image, folder: "code" }));
   } finally {
     await box.close();

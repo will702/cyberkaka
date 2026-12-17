@@ -5,8 +5,8 @@ import { codeTool } from "../policy/index.ts";
 import { hidden, redactCode } from "../reports/index.ts";
 import { scanners, toSarif, type Scanner } from "../reports/scans.ts";
 import { sha256 } from "../shared/seal.ts";
-import { openRepo } from "./git.ts";
-import { openSandbox, type Result } from "./sandbox.ts";
+import { openRepo, type Token } from "./git.ts";
+import { openSandbox, type Result, type Sandbox } from "./sandbox.ts";
 import { scanWork } from "./scan.ts";
 /** Set by the person who runs the runner, never read from the repository. */
 export const project = z.strictObject({
@@ -17,6 +17,10 @@ export const project = z.strictObject({
   branch: z.string().default("HEAD"),
   image: z.string().default("node:24-slim"),
   install: z.array(z.string()).min(1).optional(),
+  /** The only files an install gets to see, by name, in any folder. */
+  manifests: z.array(z.string()).min(1).default([
+    "package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "pnpm-workspace.yaml",
+  ]),
   /** Hosts an install may reach. */
   registries: z.array(z.string()).min(1).default(["registry.npmjs.org"]),
   test: z.array(z.string()).min(1).optional(),
@@ -42,9 +46,9 @@ export const codeTools: Tool[] = [
     ["path", "new"],
   ),
   tool("delete_file", "Delete a file.", { path }, ["path"]),
-  tool("install", "Install the dependencies with the configured command. Only the package registries can be reached."),
+  tool("install", "Install the dependencies with the configured command. It sees only the package files, and can reach only the package registries."),
   tool("run_command", "Run a shell command in the sandbox, without network. File changes it makes are not part of the commit." + data, { command: { type: "string" } }, ["command"]),
-  tool("run_tests", "Run the configured test command on the files as edited, without network." + data),
+  tool("run_tests", "Run the configured test command on the files as edited and the installed dependencies, in a new sandbox without network. Nothing run_command did is there." + data),
   tool("scan", "Scan the files as edited." + data, { scanner: { type: "string", enum: Object.keys(scanners) } }, ["scanner"]),
   tool("git_diff", "Show every edit made so far."),
   tool("git_commit", "Commit the edits to this session's branch on this machine. It does not push.", { message: { type: "string" } }, ["message"]),
@@ -66,7 +70,7 @@ const inputs = {
 const clip = (s: string, max = 60_000) =>
   s.length > max ? s.slice(0, max) + `\n[${s.length - max} characters left out]` : s;
 /** One piece of work on one branch. Every caller, person or model, gets the same tools. */
-export async function openSession(given: z.input<typeof project>, o: { home: string; branch: string; token?: string; signal?: AbortSignal }) {
+export async function openSession(given: z.input<typeof project>, o: { home: string; branch: string; token?: Token; signal?: AbortSignal }) {
   const p = project.parse(given);
   const repo = await openRepo(join(o.home, "repos", (await sha256(p.source)).slice(0, 32)), p.source, { token: o.token });
   const start = (await repo.branch(o.branch)) ?? (await repo.fetch(p.branch));
@@ -79,8 +83,14 @@ export async function openSession(given: z.input<typeof project>, o: { home: str
   });
   const visible = (b: Buffer) => {
     if (b.includes(0)) throw Error("That is not a text file.");
-    return b.toString("utf8");
+    try {
+      return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(b);
+    } catch {
+      throw Error("That file is not UTF-8 text.");
+    }
   };
+  /** Installed packages, kept apart from anything else that runs. */
+  let deps: Sandbox | undefined;
   type In = { [K in keyof typeof inputs]: z.infer<(typeof inputs)[K]> };
   const run: { [K in keyof In]: (i: In[K]) => Promise<unknown> } = {
     async list_files({ under }) {
@@ -98,7 +108,15 @@ export async function openSession(given: z.input<typeof project>, o: { home: str
       };
     },
     async search_code({ text, under }) {
-      return { matches: (await work.search(text, under)).map((l) => redactCode(l).slice(0, 400)) };
+      const files = new Map<string, string[]>(),
+        matches: string[] = [];
+      for (const { path, line } of await work.search(text, under)) {
+        // A line inside a private key looks harmless by itself, so clean whole files.
+        const lines = files.get(path) ?? redactCode(String((await work.read(path, 16 << 20)) ?? "")).split("\n");
+        files.set(path, lines);
+        matches.push(`${path}:${line}:${lines[line - 1] ?? ""}`.slice(0, 400));
+      }
+      return { matches };
     },
     async edit_file({ path, old, new: next }) {
       if (next.includes(hidden) || old?.includes(hidden))
@@ -123,15 +141,37 @@ export async function openSession(given: z.input<typeof project>, o: { home: str
     },
     async install() {
       if (!p.install) throw Error("No install command is configured for this project.");
-      return show(await box.run({ command: p.install, network: p.registries, signal: o.signal }));
+      const files = (await work.list()).filter((f) => p.manifests.includes(f.split("/").at(-1)!));
+      if (!files.length) throw Error("The repository has none of the configured package files.");
+      const next = await openSandbox(p.image);
+      try {
+        await next.fill(await work.tar("", files));
+        const r = await next.run({
+          command: p.install, network: p.registries, signal: o.signal, env: { NPM_CONFIG_IGNORE_SCRIPTS: "true" },
+        });
+        if (r.code || r.stopped) return show(r);
+        await box.copy(next);
+        // Its package files may be older than later edits.
+        await box.fill(await work.tar());
+        await deps?.close();
+        deps = next;
+        return show(r);
+      } finally {
+        if (deps !== next) await next.close();
+      }
     },
     run_command: async ({ command }) =>
       show(await box.run({ command: ["sh", "-c", command], signal: o.signal })),
     async run_tests() {
       if (!p.test) throw Error("No test command is configured for this project.");
-      // Put back every file an earlier command may have changed.
-      await box.fill(await work.tar());
-      return { ...show(await box.run({ command: p.test, signal: o.signal })), tree: work.tree() };
+      const clean = await openSandbox(p.image);
+      try {
+        if (deps) await clean.copy(deps);
+        await clean.fill(await work.tar());
+        return { ...show(await clean.run({ command: p.test, signal: o.signal })), tree: work.tree() };
+      } finally {
+        await clean.close();
+      }
     },
     async scan({ scanner }) {
       const { report, dropped } = toSarif([await scanWork(scanner, work, o.signal)]);
@@ -171,7 +211,10 @@ export async function openSession(given: z.input<typeof project>, o: { home: str
       last = next;
       return next;
     },
-    close: () => box.close(),
+    async close() {
+      await deps?.close();
+      await box.close();
+    },
   };
 }
 export type Session = Awaited<ReturnType<typeof openSession>>;

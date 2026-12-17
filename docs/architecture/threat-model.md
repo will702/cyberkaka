@@ -23,7 +23,10 @@ Provider keys, repository and cloud credentials, source code, findings, approval
 | Runaway or costly run | Spend money | Caps on time, requests, turns, tool calls, tokens and cost; one run per workspace | 1 |
 | Replayed or stale approval | Run a changed plan | Signature over the exact plan hash, expiry, single-use nonce, live-state recheck | 2 |
 | Dishonest server operator | Rewrite the ledger, forge approvals | External checkpoints; runner verifies passkey signatures against a pinned key | 2, 3 |
-| Build script or dependency | Steal credentials, escape | Disposable container, no credentials, network off | 3 |
+| Build script or dependency | Steal credentials, escape | Disposable container, no credentials, network off; commits use only edits recorded outside it | 3 |
+| Injected model | Slip something harmful into an approved push | The signed plan lists every file and warns about those that run by themselves; the terminal shows the diff | 3 |
+| Hostile repository | Run code on the host through Git | Own bare copy; hooks, filters and repository settings are never used | 3 |
+| Stolen runner key | Push or approve | A push still needs a passkey signature; the key can be revoked at once | 3 |
 
 ## Known limits
 
@@ -32,7 +35,11 @@ Provider keys, repository and cloud credentials, source code, findings, approval
 - **Cost caps can be passed by one reply.** Usage is known only after a reply arrives.
 - **The server sees the key while it is in use.** A session key is encrypted in the cookie, but the server decrypts it for each run.
 - **Containers share the host kernel.** They are weaker isolation than a virtual machine.
+- **An install can send data to an allowed registry.** It only sees the package files, but a model could write something into those.
+- **Hiding secrets in code stops accidents, not intent.** A model with shared code can run commands that encode a secret first.
+- **The server sees the file names of a proposed push,** and a runner trusts its pinned passkeys until it is paired again.
+- **`xenon scan` still runs scanners on the host.** The sandboxed way is the runner's `scan` tool.
 - **Entries after the last checkpoint can be rebuilt by the operator.** So can guest ledgers, which are never published, and any ledger on a server without checkpoints.
 - **Checkpoints show when an account ledger changed.** They hold only hashes, but the timing and number of entries are public.
 - **A lost passkey cannot be recovered.** No email or name is stored, so there is nothing to recover an account with.
-- **A dishonest server can withhold or misreport job state.** It cannot forge an approval, once the runner checks signatures itself in Stage 3.
+- **A dishonest server can withhold or misreport job state.** It cannot forge an approval, because the runner checks signatures itself. It could have lied about the passkeys at pairing.

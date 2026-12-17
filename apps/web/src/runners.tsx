@@ -21,6 +21,7 @@ const ago = (time: number | null) =>
 export function Runners({ state }: { state: View }) {
   const [info, setInfo] = useState<Info>();
   const [code, setCode] = useState("");
+  const [known, setKnown] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const load = useCallback(
@@ -49,12 +50,15 @@ export function Runners({ state }: { state: View }) {
   const sign = async (options: unknown) => startAuthentication({ optionsJSON: options as never });
   const pair = async (name: string) => {
     await post("account/signin", await sign(await post("account/signin-options", {})));
+    setKnown(info.runners.length);
     setCode(((await post("jobs/pair", { name })) as { code: string }).code);
   };
   const approve = async (job: string, s: Step) => {
     const { id, options } = (await post("jobs/approve-options", { job, n: s.n, hash: s.hash })) as unknown as { id: string; options: unknown };
     await post("jobs/approve", { id, response: await sign(options) });
   };
+  // A code works once. When a new runner appears, it has been used.
+  const unused = code && info.runners.length === known;
   const waiting = info.jobs.filter((j) => open.includes(j.status));
   const past = info.jobs.filter((j) => !open.includes(j.status)).slice(0, 5);
   return (
@@ -79,7 +83,7 @@ export function Runners({ state }: { state: View }) {
           ))}
         </ul>
       )}
-      {code ? (
+      {unused ? (
         <Code title="Run this, then enter the code. It works once, for 10 minutes.">
           {`node apps/cli/main.ts runner pair ${location.origin}\n${code}`}
         </Code>
@@ -101,7 +105,7 @@ export function Runners({ state }: { state: View }) {
       )}
       {waiting.map((j) =>
         j.steps.map((s) => (
-          <div key={j.id + s.n}>
+          <div key={j.id + s.n} className="job">
             <Code title={words[j.status] + " · " + s.action}>{s.plan}</Code>
             {j.status === "unknown" && <p className="alert">The runner stopped during this step. It will read the remote before anything else happens.</p>}
             <div className="actions">
