@@ -25,6 +25,7 @@ Provider keys, repository and cloud credentials, source code, findings, approval
 | Dishonest server operator | Rewrite the ledger, forge approvals | External checkpoints; runner verifies passkey signatures against a pinned key | 2, 3 |
 | Build script or dependency | Steal credentials, escape | Disposable container, no credentials, network off; commits use only edits recorded outside it | 3 |
 | Injected model | Slip something harmful into an approved push | The signed plan lists every file and warns about those that run by themselves; the terminal shows the diff | 3 |
+| Model that claims success | Get a bad fix merged | Xenon runs the tests and scanner itself; new tests must fail on the old code; weakened checks are refused; a person merges | 4 |
 | Hostile repository | Run code on the host through Git | Own bare copy; hooks, filters and repository settings are never used | 3 |
 | Stolen runner key | Push or approve | A push still needs a passkey signature; the key can be revoked at once | 3 |
 
@@ -37,6 +38,7 @@ Provider keys, repository and cloud credentials, source code, findings, approval
 - **Containers share the host kernel.** They are weaker isolation than a virtual machine.
 - **An install can send data to an allowed registry.** It only sees the package files, but a model could write something into those.
 - **Hiding secrets in code stops accidents, not intent.** A model with shared code can run commands that encode a secret first.
+- **Test-verified is not proof of security.** The same model writes the fix and its test, and code can be rewritten so that a scanner no longer recognises it. A fix can pass every check and still be incomplete. A person reviews and merges.
 - **The server sees the file names of a proposed push,** and a runner trusts its pinned passkeys until it is paired again.
 - **`xenon scan` still runs scanners on the host.** The sandboxed way is the runner's `scan` tool.
 - **Entries after the last checkpoint can be rebuilt by the operator.** So can guest ledgers, which are never published, and any ledger on a server without checkpoints.

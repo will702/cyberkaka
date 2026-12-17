@@ -3,7 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { allowed } from "../../packages/policy/index.ts";
 import { authorize, claim, create, finish, prepare, settle, sweep, type Step } from "../../packages/jobs/index.ts";
-import { clean } from "../../packages/reports/index.ts";
+import { clean, redactCode } from "../../packages/reports/index.ts";
 import { sha256 } from "../../packages/shared/seal.ts";
 import { site, type Space } from "./account.ts";
 import { jobsOn } from "./jobs.ts";
@@ -17,11 +17,30 @@ const commit = z.string().regex(/^[0-9a-f]{40}$/);
 const at = z.object({ job: z.string().max(100), n: z.number().int().min(0) });
 /** What a runner can be asked to do so far. */
 const proposal = z.object({
-  action: z.enum(["push"]),
+  action: z.enum(["push", "open-pr"]),
   repository: z.string().min(1).max(500),
   plan: z.string().min(1).max(50000),
   base: commit,
   target: commit,
+});
+const prose = z.string().max(3000).transform(redactCode).optional();
+const fixed = z.object({
+  finding: z.string().min(1).max(100),
+  repository: z.string().min(1).max(500),
+  branch: z.string().max(100).optional(),
+  base: commit,
+  commit: commit.optional(),
+  model: z.string().min(1).max(200),
+  state: z.enum(["test-verified", "patched", "false-positive", "stopped"]),
+  cause: prose, summary: prose, risk: prose, reasons: prose, stopped: prose,
+  /** What each check was, how it went, on which files, and a hash of its full output. */
+  proofs: z.array(z.object({ check: z.string().max(60), ok: z.boolean(), tree: commit, hash: z.string().length(64) })).max(20),
+});
+const reached = z.object({
+  fix: z.string().max(100),
+  state: z.enum(["proposed", "merged"]),
+  commit,
+  evidence: z.string().min(1).max(500),
 });
 /** A runner settles what it asked for, or what a runner that is gone left behind. */
 const mine = "(j.runner=? OR NOT EXISTS(SELECT 1 FROM runners WHERE id=j.runner))";
@@ -101,6 +120,73 @@ runner.post("/:step", async (c) => {
       .bind(me.space, me.id)
       .all();
     return c.json({ steps: results });
+  }
+  const log = async (event: string, evidence: string, then: D1PreparedStatement[]) => {
+    // Other writers may be quicker. The runner only adds facts, so trying again is safe.
+    for (let i = 0; i < 5; i++) {
+      const row = (await db.prepare("SELECT * FROM spaces WHERE id=?").bind(me.space).first<Space>())!;
+      const [done] = await db.batch([
+        await change(db, row, { json: row.data, event, actor: "runner", evidence }),
+        ...then,
+      ]);
+      if (done.meta.changes) return;
+    }
+    throw refuse("This workspace is busy. Try again.", 409);
+  };
+  const marked = " WHERE EXISTS(SELECT 1 FROM spaces WHERE id=? AND evidence=?)";
+  const prove = (fix: string, state: string, target: string, evidence: string, hash: string) =>
+    db
+      .prepare("INSERT OR IGNORE INTO proofs(fix,space,state,target,evidence,hash,created) SELECT ?,?,?,?,?,?,?" + marked)
+      .bind(fix, me.space, state, target, evidence, hash, now, me.space, hash);
+  if (step === "fixed") {
+    const f = fixed.parse(body);
+    const done = f.state === "patched" || f.state === "test-verified";
+    if (done !== !!(f.commit && f.branch)) throw refuse("That request is not valid.");
+    const id = crypto.randomUUID(),
+      evidence = JSON.stringify(f.proofs),
+      hash = await sha256(JSON.stringify([id, f]));
+    await log(
+      [
+        { "test-verified": "Fix test-verified", patched: "Fix patched, not verified", "false-positive": "Proposed as false positive", stopped: "Fix stopped" }[f.state],
+        clean(f.finding), clean(f.model), f.commit ? "commit " + f.commit : "base " + f.base,
+      ].join(" · "),
+      hash,
+      [
+        db
+          .prepare(
+            "INSERT INTO fixes(id,space,runner,finding,repository,branch,base,target,model,cause,summary,risk,reasons,stopped,created) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?" + marked,
+          )
+          .bind(id, me.space, me.id, f.finding, f.repository, f.branch ?? null, f.base, f.commit ?? null, f.model, f.cause ?? null, f.summary ?? null, f.risk ?? null, f.reasons ?? null, f.stopped ?? null, now, me.space, hash),
+        ...(done ? [prove(id, "patched", f.commit!, evidence, hash)] : []),
+        ...(f.state === "test-verified" ? [prove(id, "test-verified", f.commit!, evidence, hash)] : []),
+      ],
+    );
+    return c.json({ fix: id });
+  }
+  if (step === "reached") {
+    const r = reached.parse(body);
+    const known = await db
+      .prepare("SELECT finding,target FROM fixes WHERE id=? AND space=? AND runner=? AND target IS NOT NULL")
+      .bind(r.fix, me.space, me.id)
+      .first<{ finding: string; target: string }>();
+    if (!known || (r.state === "proposed" && known.target !== r.commit)) throw refuse("That fix does not exist.");
+    const again = await db.prepare("SELECT 1 FROM proofs WHERE fix=? AND state=?").bind(r.fix, r.state).first();
+    if (again) return c.json({ ok: true });
+    if (r.state === "merged" && !(await db.prepare("SELECT 1 FROM proofs WHERE fix=? AND state='proposed'").bind(r.fix).first()))
+      throw refuse("That fix has no pull request yet.");
+    const hash = await sha256(JSON.stringify([r.fix, r.state, r.commit, r.evidence]));
+    await log(`Fix ${r.state} · ${clean(known.finding)} · commit ${r.commit}`, hash, [prove(r.fix, r.state, r.commit, r.evidence, hash)]);
+    return c.json({ ok: true });
+  }
+  if (step === "open-fixes") {
+    const { results } = await db
+      .prepare(
+        `SELECT f.id,f.repository,f.branch,f.target,p.evidence FROM fixes f JOIN proofs p ON p.fix=f.id AND p.state='proposed'
+         WHERE f.space=? AND f.runner=? AND NOT EXISTS(SELECT 1 FROM proofs m WHERE m.fix=f.id AND m.state='merged') ORDER BY f.created DESC LIMIT 20`,
+      )
+      .bind(me.space, me.id)
+      .all();
+    return c.json({ fixes: results });
   }
   const { job, n } = at.parse(body);
   if (step === "settle") {

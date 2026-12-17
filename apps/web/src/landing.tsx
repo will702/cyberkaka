@@ -152,6 +152,16 @@ export function Landing({ state, ledger }: { state: View; ledger?: Ledger }) {
                 </dd>
               </div>
             )}
+            {state.accounts && (
+              <div>
+                <dt>A test-verified fix can still be wrong.</dt>
+                <dd>
+                  Xenon runs the tests and the scanner itself, but the same
+                  model writes the fix and its new test. Read the pull request
+                  before you merge it. Merged does not mean deployed.
+                </dd>
+              </div>
+            )}
           </dl>
         </section>
 
@@ -249,8 +259,10 @@ function Privacy({ state, finding }: { state: View; finding: Finding }) {
           <p>
             Work on code is separate. A runner does it on your own machine, and
             a coding agent sees a repository only if you allow that repository
-            there. This server sees the file names in a push you approve, never
-            the code.
+            there. To fix a finding, the model provider you choose on that machine
+            sees the code too. This server gets file names and the model's
+            written summary, not the files or the test output. Longer quotes of
+            code are cut out of that summary; a short one can remain.
           </p>
         )}
       </div>

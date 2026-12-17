@@ -1,11 +1,19 @@
 import { useCallback, useEffect, useState } from "react";
 import { startAuthentication } from "@simplewebauthn/browser";
 import type { View } from "../../../packages/shared/state.ts";
-import { request } from "./lib.ts";
+import { request, type Sync } from "./lib.ts";
 import { Code } from "./parts.tsx";
 
 type Step = { n: number; action: string; plan: string; hash: string; status: string; gate: string; output: string | null };
+type Fix = {
+  id: string; finding: string; branch: string | null; target: string | null; model: string;
+  cause: string | null; summary: string | null; risk: string | null; reasons: string | null;
+  stopped: string | null; verdict: string | null;
+  states: { state: string; target: string; evidence: string }[];
+};
 type Info = {
+  version: number;
+  fixes: Fix[];
   runners: { id: string; name: string; seen: number | null }[];
   jobs: { id: string; kind: string; repository: string; status: string; steps: Step[] }[];
 };
@@ -14,11 +22,23 @@ const open = ["queued", "running", "unknown"];
 const words: Record<string, string> = {
   queued: "Waiting", running: "Running", unknown: "Result unknown", done: "Done", failed: "Failed", cancelled: "Cancelled",
 };
+const reached: Record<string, string> = {
+  patched: "Patched", "test-verified": "Test-verified", proposed: "Pull request open", merged: "Merged",
+};
+/** GitHub addresses come from the runner. Anything else stays text. */
+const link = (s: string) => /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+(?=$| )/.exec(s)?.[0];
+const checks = (evidence: string) => {
+  try {
+    return (JSON.parse(evidence) as { check: string; ok: boolean }[]).map((p) => p.check + (p.ok ? " ✓" : "")).join(", ");
+  } catch {
+    return undefined;
+  }
+};
 const ago = (time: number | null) =>
   !time ? "never seen" : Date.now() - time < 60000 ? "online" : "last seen " + new Date(time).toLocaleString("en-GB");
 
 /** Only shown when signed in on a server that runs jobs. */
-export function Runners({ state }: { state: View }) {
+export function Runners({ state, busy: working, sync }: { state: View; busy: boolean; sync: Sync }) {
   const [info, setInfo] = useState<Info>();
   const [code, setCode] = useState("");
   const [known, setKnown] = useState(0);
@@ -33,6 +53,11 @@ export function Runners({ state }: { state: View }) {
     const timer = setInterval(load, 10000);
     return () => clearInterval(timer);
   }, [load, state]);
+  // Pairing, approvals and the runner itself write to the log, which makes this page out of date.
+  const behind = !!info && info.version > state.version;
+  useEffect(() => {
+    if (behind && !working) void sync();
+  }, [behind, working, sync]);
   if (!info) return null;
   const act = async (work: () => Promise<unknown>) => {
     setBusy(true);
@@ -66,8 +91,10 @@ export function Runners({ state }: { state: View }) {
       <h2 id="runner-title">Runner</h2>
       <p>
         A runner works on code on your own machine. Untrusted code runs in a
-        container there, without your credentials. A push needs your passkey
-        every time, and the runner checks that signature itself.
+        container there, without your credentials. A push or pull request
+        needs your passkey, and the runner checks that signature itself. Only on
+        that machine can you allow pull requests for verified fixes without
+        asking.
       </p>
       {error && <p className="alert" role="alert">{error}</p>}
       {info.runners.length > 0 && (
@@ -122,6 +149,51 @@ export function Runners({ state }: { state: View }) {
             </div>
           </div>
         )),
+      )}
+      {info.fixes.length > 0 && (
+        <>
+          <h3>Fixes</h3>
+          <p>
+            Each state needs its own evidence. A merged fix is not deployed, and
+            no ticket closes by itself.
+          </p>
+          {info.fixes.map((f) => (
+            <details key={f.id} open={!!f.reasons && !f.verdict}>
+              <summary>
+                {f.finding} · {f.states.length ? reached[f.states.at(-1)!.state] : f.reasons ? "Proposed as false positive" + (f.verdict ? ", " + f.verdict : "") : "Stopped"}
+              </summary>
+              <p className="hint">Written by {f.model}. Treat it as a claim, not as proof.</p>
+              {f.reasons && <p>{f.reasons}</p>}
+              {f.cause && <p>Cause: {f.cause}</p>}
+              {f.summary && <p>Change: {f.summary}</p>}
+              {f.risk && <p>Remaining risk: {f.risk}</p>}
+              {f.stopped && <p>{f.stopped}</p>}
+              {f.states.length > 0 && (
+                <ul>
+                  {f.states.map((s) => (
+                    <li key={s.state}>
+                      {reached[s.state]} at <code>{s.target.slice(0, 10)}</code>{" "}
+                      {checks(s.evidence) ??
+                        (link(s.evidence)
+                          ? <a href={link(s.evidence)} rel="noreferrer">{s.evidence}</a>
+                          : s.evidence)}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {f.reasons && !f.verdict && (
+                <div className="actions">
+                  <button type="button" className="button primary" disabled={busy} onClick={() => act(() => post("jobs/judge", { fix: f.id, accept: true }))}>
+                    Accept as false positive
+                  </button>
+                  <button type="button" className="button quiet" disabled={busy} onClick={() => act(() => post("jobs/judge", { fix: f.id, accept: false }))}>
+                    Decline
+                  </button>
+                </div>
+              )}
+            </details>
+          ))}
+        </>
       )}
       {past.length > 0 && (
         <details>

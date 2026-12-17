@@ -61,7 +61,17 @@ jobs.all("/:step?", async (c) => {
       .prepare("SELECT id,name,created,seen FROM runners WHERE space=? ORDER BY created")
       .bind(row.id)
       .all();
+    const fixes = await db
+      .prepare("SELECT id,finding,branch,target,model,cause,summary,risk,reasons,stopped,verdict,created FROM fixes WHERE space=? ORDER BY created DESC LIMIT 20")
+      .bind(row.id)
+      .all<{ id: string }>();
+    const proofs = await db
+      .prepare("SELECT fix,state,target,evidence,created FROM proofs WHERE space=? ORDER BY created, rowid")
+      .bind(row.id)
+      .all<{ fix: string }>();
     return c.json({
+      version: row.version,
+      fixes: fixes.results.map((f) => ({ ...f, states: proofs.results.filter((p) => p.fix === f.id) })),
       runners: runners.results,
       jobs: list.results.map((j) => ({
         ...j,
@@ -100,6 +110,24 @@ jobs.all("/:step?", async (c) => {
     const logged = await (await change(db, row, { json: row.data, event, actor: "account" })).run();
     if (!logged.meta.changes)
       throw refuse("The runner is revoked, but the log changed meanwhile and does not show it.", 409);
+    return c.json({ ok: true });
+  }
+  if (step === "judge") {
+    const { fix, accept } = z.object({ fix: z.string().max(100), accept: z.boolean() }).parse(body);
+    const known = await db
+      .prepare("SELECT finding,reasons FROM fixes WHERE id=? AND space=? AND reasons IS NOT NULL AND verdict IS NULL")
+      .bind(fix, row.id)
+      .first<{ finding: string; reasons: string }>();
+    if (!known) throw refuse("That proposal is not waiting for a decision.");
+    const verdict = accept ? "accepted" : "declined",
+      evidence = await sha256(JSON.stringify([fix, verdict, known.reasons]));
+    const [logged] = await db.batch([
+      await change(db, row, { json: row.data, event: `False positive ${verdict} · ${clean(known.finding)}`, actor: "account", evidence }),
+      db
+        .prepare("UPDATE fixes SET verdict=? WHERE id=? AND verdict IS NULL AND EXISTS(SELECT 1 FROM spaces WHERE id=? AND evidence=?)")
+        .bind(verdict, fix, row.id, evidence),
+    ]);
+    if (!logged.meta.changes) throw refuse("This workspace changed somewhere else. Try again.", 409);
     return c.json({ ok: true });
   }
   if (step === "approve-options") {

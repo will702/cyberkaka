@@ -54,6 +54,9 @@ Just before acting, the holder of a step reads the live state and calls `authori
 - **Evidence:** tests and scans each get a new sandbox with the recorded files. The repository cannot tell the scanners what to skip.
 - **Network:** none. An install sees only the package files and gets an internal network whose only exit is a proxy that tunnels to the listed hosts on port 443.
 - **Push:** the runner proposes it, a person signs it, and the runner checks signature, plan, local commit and live branch. It writes the nonce to disk before acting. If the result is unclear it reads the remote, and never pushes again by itself.
+- **Fix loop:** runs here with a model key held here. The model reads, edits and hands in; Xenon then judges with its own runs and commits. `packages/runner/guard.ts` lists the ways to weaken a check that are refused.
+- **States:** patched, test-verified, proposed and merged each need their own evidence and name one commit. Deployed and production-verified come with stage 5. The server gets summaries, check results and hashes, never code or output.
+- **Pull requests:** pushed and opened under one approval, which covers a hash of the description. The runner looks for an existing one first.
 - **Pairing** trusts the server once, for the list of passkeys. Pair again after adding one.
 
 # Decision records

@@ -241,9 +241,29 @@ node apps/cli/main.ts runner push toko xenon/perbaikan     # minta persetujuan p
 - **Hasil commit** ada di salinan milik runner di `~/.xenon/repos`, bukan di folder kerja Anda.
 - **Passkey baru** tidak dikenal oleh runner lama. Passkey yang dihapus tetap dipercaya runner lama. Pasangkan ulang runner setiap kali passkey berubah.
 
+### Memperbaiki temuan
+
+```sh
+export XENON_MODEL_PROVIDER=anthropic XENON_MODEL=claude-sonnet-5-5   # atau openai, gemini, compatible
+read -rs XENON_MODEL_KEY && export XENON_MODEL_KEY
+node apps/cli/main.ts runner fix toko XE-101
+```
+
+Perlu `"shareCode": true` untuk proyek itu, karena penyedia model akan melihat kodenya. Terminal menyebutkan penyedia mana yang menerimanya. Model lokal memakai `compatible` dengan `XENON_MODEL_BASE=http://localhost:11434/v1`. Temuan diambil dari laporan aktif, jadi jalankan `login` lebih dulu.
+
+Model hanya mengusulkan. Xenon sendiri yang memeriksa sebelum membuat commit di `xenon/<id-temuan>`:
+
+1. Tes baru harus gagal pada kode lama, dan bukan karena sesuatu yang diimpornya belum ada.
+2. Seluruh tes harus lulus pada berkas yang persis akan di-commit.
+3. Pemindai asal tidak lagi melaporkan temuan itu dan tidak menemukan masalah baru.
+
+Mengubah tes lama, membungkam aturan, atau mengubah konfigurasi pemeriksaan dan build ditolak. Berkas tempat temuan berada harus ikut berubah. Setelah tiga kali gagal, pekerjaan berhenti dan alasannya dilaporkan. Bila tidak ada tes atau pemindai yang bisa membuktikan perbaikan, statusnya hanya *patched*, bukan *test-verified*. Usulan positif palsu menunggu keputusan Anda di **Connect**.
+
+Untuk remote `https://github.com/`, runner lalu meminta satu persetujuan untuk push dan pull request sekaligus. Tokennya perlu izin *Contents* dan *Pull requests: write*. Dengan `"automaticPr": true`, pull request dibuka tanpa bertanya, tetapi hanya untuk perbaikan *test-verified* yang cuma mengubah berkas temuan itu dan menambah tes baru. Ingat bahwa push sebuah cabang bisa menjalankan CI Anda dengan kode tersebut sebelum ada yang meninjaunya. Bila permintaan terputus, ulangi dengan `runner pr toko xenon/xe-101`. Cabang tujuan diatur lewat `"into"`, bawaannya `main`. Batas satu pekerjaan: 45 menit, 60 permintaan, 2 juta token dan 3 dolar.
+
 **Yang diberikan sandbox:** setiap perintah berjalan di kontainer sekali pakai tanpa root, tanpa jaringan, tanpa kredensial, tanpa folder komputer Anda dan tanpa soket Docker, dengan batas CPU, memori, proses, disk dan waktu. Saat `install`, hanya registri yang terdaftar yang bisa dihubungi, dan hanya berkas paket (`manifests`) yang ada di sana. Tes selalu berjalan di sandbox baru. Pemindai memakai sandbox baru, dan jaringannya mati saat kode ada di dalamnya; npm audit hanya menerima dua berkas paket.
 
-**Yang tidak diberikan:** kontainer berbagi kernel dengan sistem yang menjalankan Docker, jadi lebih lemah daripada mesin virtual. Kode di repositori, termasuk rahasia yang ikut di-commit, terlihat di dalam sandbox. Penyamaran rahasia bekerja berdasarkan pola dan hanya mencegah ketidaksengajaan; model yang sengaja mencari rahasia di proyek `shareCode` bisa melewatinya. Nama berkas dalam sebuah push terlihat oleh server Xenon. Perintah `scan` lama tetap menjalankan pemindai langsung di komputer Anda.
+**Yang tidak diberikan:** kontainer berbagi kernel dengan sistem yang menjalankan Docker, jadi lebih lemah daripada mesin virtual. Kode di repositori, termasuk rahasia yang ikut di-commit, terlihat di dalam sandbox. Penyamaran rahasia bekerja berdasarkan pola dan hanya mencegah ketidaksengajaan; model yang sengaja mencari rahasia di proyek `shareCode` bisa melewatinya. Server Xenon melihat nama berkas dalam sebuah push dan ringkasan yang ditulis model, tetapi bukan berkas kode atau keluaran tes. Kutipan kode sepanjang 20 karakter atau lebih dihapus dari ringkasan itu. Deskripsi pull request memuat keluaran tes. Perintah `scan` lama tetap menjalankan pemindai langsung di komputer Anda.
 
 ## Pengujian dan penerapan
 

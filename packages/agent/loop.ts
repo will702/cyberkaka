@@ -30,15 +30,18 @@ export async function loop(o: {
   prompt: string;
   history?: Message[];
   tools: Tool[];
+  /** May return a promise. */
   run: (name: string, args: unknown) => unknown;
   done: () => boolean;
   turns: number;
   ms: number;
   caps?: Partial<typeof limits>;
+  code?: boolean;
+  signal?: AbortSignal;
 }): Promise<{ usage: Usage; stopped?: string; error?: Error }> {
   const caps = { ...limits, ...o.caps };
   const messages: Message[] = [...(o.history ?? []), { role: "user", text: o.prompt }];
-  const budget = AbortSignal.timeout(o.ms);
+  const budget = o.signal ? AbortSignal.any([AbortSignal.timeout(o.ms), o.signal]) : AbortSignal.timeout(o.ms);
   const usage: Usage = { calls: 0, input: 0, output: 0 };
   let requests = 0,
     calls = 0,
@@ -71,6 +74,7 @@ export async function loop(o: {
           system: o.system,
           messages,
           tools: o.tools,
+          code: o.code,
           force: find(o.engine)?.force ?? o.engine.provider === "gemini",
           maxOutput: Math.min(caps.output, caps.tokens - spent()),
         },
@@ -107,7 +111,7 @@ export async function loop(o: {
         : calls > caps.calls
           ? { error: "tool call limit reached" }
           : allowed(o.actor, call.name)
-            ? o.run(call.name, call.args)
+            ? await o.run(call.name, call.args)
             : { error: "not allowed: " + call.name.slice(0, 40) };
       results.push({ id: call.id, name: call.name, output });
     }

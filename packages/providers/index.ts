@@ -1,4 +1,4 @@
-import { redact } from "../reports/index.ts";
+import { redact, redactCode } from "../reports/index.ts";
 import { checkBase, checkedFetch } from "./address.ts";
 import { anthropic } from "./anthropic.ts";
 import { compatible } from "./compatible.ts";
@@ -20,19 +20,19 @@ const adapters: Record<Provider, Adapter> = { anthropic, openai, gemini, compati
 const limit = 4 << 20;
 export const label = (c: Connection) =>
   c.base ? names[c.provider] + " at " + new URL(c.base).host : names[c.provider];
-const scrub = (v: unknown): unknown =>
+const scrub = (v: unknown, hide: (s: string) => string): unknown =>
   typeof v === "string"
-    ? redact(v)
+    ? hide(v)
     : Array.isArray(v)
-      ? v.map(scrub)
+      ? v.map((x) => scrub(x, hide))
       : v && typeof v === "object"
-        ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, scrub(x)]))
+        ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, scrub(x, hide)]))
         : v;
 /** The last stop before text leaves: every message is cleaned here, whoever built it. */
-const outgoing = (m: Message): Message =>
+const outgoing = (hide: (s: string) => string) => (m: Message): Message =>
   m.role === "tool"
-    ? { ...m, results: m.results.map((r) => ({ ...r, output: scrub(r.output) })) }
-    : { ...m, text: redact(m.text) };
+    ? { ...m, results: m.results.map((r) => ({ ...r, output: scrub(r.output, hide) })) }
+    : { ...m, text: hide(m.text) };
 async function* chunks(res: Response) {
   let size = 0;
   const decoder = new TextDecoder();
@@ -77,17 +77,17 @@ export async function complete(
   { signal, onRequest }: { signal?: AbortSignal; onRequest?: () => void } = {},
 ): Promise<Reply> {
   const adapter = adapters[e.provider];
-  if (e.provider === "compatible") checkBase(e.base ?? "");
+  if (e.provider === "compatible" && !e.local) checkBase(e.base ?? "");
   const { url, headers, body } = adapter.build(e, {
     ...request,
-    messages: request.messages.map(outgoing),
+    messages: request.messages.map(outgoing(request.code ? redactCode : redact)),
   });
-  const send = e.provider === "compatible" ? (e.fetch ?? checkedFetch) : fetch;
+  const send = e.provider === "compatible" ? (e.fetch ?? (e.local ? fetch : checkedFetch)) : fetch;
   for (let attempt = 0; ; attempt++) {
     let error: ProviderError;
     try {
       onRequest?.();
-      const timeout = AbortSignal.timeout(60000);
+      const timeout = AbortSignal.timeout(request.code ? 240000 : 60000);
       const res = await send(url, {
         method: "POST",
         // Following a redirect would send the key to another address.
