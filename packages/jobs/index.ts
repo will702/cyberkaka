@@ -212,7 +212,8 @@ export async function finish(
   result: { ok: boolean; output: string },
   now = Date.now(),
 ) {
-  const approved = privileged(step.action)
+  // Without a used approval nothing can have happened, so only a failure is believable.
+  const approved = privileged(step.action) && result.ok
     ? " AND EXISTS(SELECT 1 FROM approvals a WHERE a.job=steps.job AND a.n=steps.n AND a.status='used')"
     : "";
   const [done] = await db.batch([

@@ -9,6 +9,7 @@ import {
   approvalText,
   type Approval,
 } from "../../packages/jobs/approval.ts";
+import { clean } from "../../packages/reports/index.ts";
 import { sha256 } from "../../packages/shared/seal.ts";
 import { check, demand, locate, signed, site } from "./account.ts";
 import { change } from "./space.ts";
@@ -29,12 +30,13 @@ type Pending = {
   domain: string;
   environment: string;
 };
+export const jobsOn = (env: Env) =>
+  (env.XENON_FEATURES ?? "").split(",").some((v) => v.trim() === "jobs");
 export const jobs = new Hono<{ Bindings: Env }>();
 jobs.all("/:step?", async (c) => {
   const step = c.req.param("step") ?? "jobs";
-  const here = site(c),
-    on = (c.env.XENON_FEATURES ?? "").split(",").some((v) => v.trim() === "jobs");
-  if (!here || !on) throw refuse("This server runs no jobs.");
+  const here = site(c);
+  if (!here || !jobsOn(c.env)) throw refuse("This server runs no jobs.");
   // Passkey sessions only. A client key never reaches this: it carries no cookie.
   const found = c.req.header("authorization") ? undefined : await locate(c);
   if (!found) throw refuse("Sign in first.", 401);
@@ -55,7 +57,12 @@ jobs.all("/:step?", async (c) => {
       )
       .bind(row.id, JSON.stringify(list.results.map((j) => j.id)))
       .all<{ job: string; action: string }>();
+    const runners = await db
+      .prepare("SELECT id,name,created,seen FROM runners WHERE space=? ORDER BY created")
+      .bind(row.id)
+      .all();
     return c.json({
+      runners: runners.results,
       jobs: list.results.map((j) => ({
         ...j,
         steps: steps.results
@@ -69,6 +76,30 @@ jobs.all("/:step?", async (c) => {
   if (step === "cancel") {
     const { job } = z.object({ job: z.string().max(100) }).parse(body);
     if (!(await cancel(db, row.id, job))) throw refuse("That job is not running.");
+    return c.json({ ok: true });
+  }
+  if (step === "pair") {
+    const { name } = z.object({ name: z.string().trim().min(1).max(60) }).parse(body);
+    const code = crypto.randomUUID();
+    await db
+      .prepare("INSERT INTO challenges(id,kind,user,space,expires) VALUES(?,?,?,?,?)")
+      .bind(await sha256(code), "runner:" + name, user, row.id, now + 10 * 60000)
+      .run();
+    return c.json({ code });
+  }
+  if (step === "revoke") {
+    const { id } = z.object({ id: z.string().max(100) }).parse(body);
+    const known = await db
+      .prepare("SELECT name FROM runners WHERE id=? AND space=?")
+      .bind(id, row.id)
+      .first<{ name: string }>();
+    if (!known) throw refuse("That runner does not exist.");
+    // Revoke first: a busy log must not keep a lost runner alive.
+    await db.prepare("DELETE FROM runners WHERE id=? AND space=?").bind(id, row.id).run();
+    const event = "Runner revoked · " + clean(known.name);
+    const logged = await (await change(db, row, { json: row.data, event, actor: "account" })).run();
+    if (!logged.meta.changes)
+      throw refuse("The runner is revoked, but the log changed meanwhile and does not show it.", 409);
     return c.json({ ok: true });
   }
   if (step === "approve-options") {
