@@ -258,8 +258,9 @@ it("stays unknown when someone else moved the branch", async () => {
 });
 
 const result = (s: Awaited<ReturnType<typeof setup>>, extra: Partial<Fix> = {}): Fix => ({
-  mode: "Anthropic", model: "test-model", finding: "XE-101", base: s.commit, state: "test-verified", branch: "xenon/f", commit: s.commit,
+  mode: "Anthropic", model: "test-model", finding: "XE-101", path: "fix", base: s.commit, state: "test-verified", branch: "xenon/f", commit: s.commit,
   reproduced: true, cause: "the cause", summary: "the change", risk: "the risk", attempts: [], usage: { calls: 1, input: 1, output: 1 },
+  told: { cause: "the cause", summary: "the change", risk: "the risk", reasons: extra.reasons },
   proofs: [{ check: "Whole suite", ok: true, detail: "secret source line", tree: s.commit }], ...extra,
 });
 /** GitHub, as far as one pull request needs it. */
@@ -397,4 +398,39 @@ it("sends the GitHub token only to GitHub, and only for its own host", async () 
     await expect(api.find(bad, "b", "main"), bad).rejects.toThrow("github.com");
   await expect(github({ host: "example.com", value: "x" }, send).find("https://github.com/o/r", "b", "main")).rejects.toThrow("XENON_GIT_TOKEN");
   expect(asked).toHaveLength(1);
+});
+
+it("can ask again when the server or the first try broke off", async () => {
+  const s = await setup(), g = hub(s);
+  const boss = (c: Call) => supervisor({ me: s.me, call: c, home: s.home, projects: s.projects, hub: g.api });
+  const down: Call = async (step, body) => {
+    if (step === "fixed") throw Error("offline");
+    return s.call(step, body);
+  };
+  await expect(boss(down).record("shop", { title: "t" }, result(s))).rejects.toThrow("offline");
+  // The commit is recorded here, so the server hears of it when the pull request is asked for.
+  const { job } = await boss(s.call).propose("shop", "xenon/f", "open-pr");
+  await s.approve(job!);
+  await boss(s.call).once();
+  expect(g.state.opened).toBe(1);
+  expect((await read(await s.web.go("jobs"))).fixes[0].states).toHaveLength(3);
+});
+it("finishes an automatic pull request that broke off, and asks a person when more than the finding changed", async () => {
+  const a = await withFix({ automaticPr: true });
+  a.g.state.fail = "before";
+  await expect(a.r.propose("shop", "xenon/f", "open-pr")).rejects.toThrow("may or may not");
+  a.g.state.fail = "";
+  // The push landed, so this is another plan, and the branch is there already.
+  await a.r.propose("shop", "xenon/f", "open-pr");
+  expect(a.g.state.opened).toBe(1);
+  const b = await withFix({ automaticPr: true }, { path: "another" });
+  expect((await b.r.propose("shop", "xenon/f", "open-pr")).job).toBeTruthy();
+  expect(await b.s.live()).toBeUndefined();
+});
+it("takes only the merge of its own pull request", async () => {
+  const { s, g, r, states } = await withFix({ automaticPr: true });
+  await r.propose("shop", "xenon/f", "open-pr");
+  g.state.pull = { number: 9, url: "https://github.com/o/r/pull/9", state: "closed", head: s.commit, merged: "d".repeat(40) };
+  await r.watch();
+  expect(await states()).not.toContain("merged");
 });

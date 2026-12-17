@@ -172,6 +172,8 @@ runner.post("/:step", async (c) => {
     if (!known || (r.state === "proposed" && known.target !== r.commit)) throw refuse("That fix does not exist.");
     const again = await db.prepare("SELECT 1 FROM proofs WHERE fix=? AND state=?").bind(r.fix, r.state).first();
     if (again) return c.json({ ok: true });
+    if (r.state === "merged" && !(await db.prepare("SELECT 1 FROM proofs WHERE fix=? AND state='proposed'").bind(r.fix).first()))
+      throw refuse("That fix has no pull request yet.");
     const hash = await sha256(JSON.stringify([r.fix, r.state, r.commit, r.evidence]));
     await log(`Fix ${r.state} · ${clean(known.finding)} · commit ${r.commit}`, hash, [prove(r.fix, r.state, r.commit, r.evidence, hash)]);
     return c.json({ ok: true });

@@ -70,6 +70,7 @@ jobs.all("/:step?", async (c) => {
       .bind(row.id)
       .all<{ fix: string }>();
     return c.json({
+      version: row.version,
       fixes: fixes.results.map((f) => ({ ...f, states: proofs.results.filter((p) => p.fix === f.id) })),
       runners: runners.results,
       jobs: list.results.map((j) => ({

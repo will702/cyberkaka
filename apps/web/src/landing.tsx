@@ -249,8 +249,9 @@ function Privacy({ state, finding }: { state: View; finding: Finding }) {
           <p>
             Work on code is separate. A runner does it on your own machine, and
             a coding agent sees a repository only if you allow that repository
-            there. This server sees the file names in a push you approve, never
-            the code.
+            there. To fix a finding, the model provider you choose on that machine
+            sees the code too. This server sees file names and the written
+            summary, never the code.
           </p>
         )}
       </div>

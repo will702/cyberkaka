@@ -7,6 +7,7 @@ import type { Step } from "../jobs/index.ts";
 import { gateFor } from "../policy/index.ts";
 import type { Fix } from "../agent/fix.ts";
 import { github, type Hub, type Pull } from "./github.ts";
+import { isTest } from "./guard.ts";
 import { pullText, type Record } from "./pull.ts";
 import { openRepo, remote, type Repo, type Token } from "./git.ts";
 import type { Project } from "./session.ts";
@@ -30,7 +31,7 @@ export type Push = { remote: string; branch: string; commit: string; expected: s
 class Unclear extends Error {}
 /** Files that a build service, an install or an editor may run without being asked. */
 const runs =
-  /(^|\/)(\.github|\.gitlab|\.circleci|\.buildkite|\.husky|\.githooks|\.vscode|\.devcontainer)\/|(^|\/)(\.gitlab-ci\.yml|Jenkinsfile|azure-pipelines\.yml|\.gitmodules|\.npmrc|\.yarnrc(\.yml)?|package\.json|Makefile|Dockerfile)$/i;
+  /(^|\/)(\.github|\.gitlab|\.circleci|\.buildkite|\.husky|\.githooks|\.vscode|\.devcontainer)\/|(^|\/)(\.gitlab-ci\.yml|Jenkinsfile|azure-pipelines\.yml|\.gitmodules|\.npmrc|\.yarnrc(\.yml)?|\.pnpmfile\.cjs|\.envrc|\.pre-commit-config\.yaml|lefthook\.ya?ml|package\.json|setup\.py|conftest\.py|build\.rs|Makefile|Dockerfile)$/i;
 const most = 200;
 const fresh = "nothing, the branch is new";
 /** The whole push, in the words the person approves and the passkey signs. */
@@ -147,13 +148,13 @@ export function supervisor(o: {
       return "Opened " + pull.url;
     } catch (e) {
       if (/GitHub answered 4/.test((e as Error).message))
-        throw Error("The branch is pushed, but GitHub refused the pull request. " + (e as Error).message);
+        throw Error("The branch is pushed, but GitHub refused the pull request. Ask again with: xenon runner pr. " + (e as Error).message);
       throw new Unclear("The pull request may or may not be open. It is checked again later.");
     }
   }
   const proposed = async (plan: Push, pull: Pull) => {
     const r = recorded(plan.commit);
-    if (r) await call("reached", { fix: r.fix, state: "proposed", commit: plan.commit, evidence: pull.url });
+    if (r?.fix) await call("reached", { fix: r.fix, state: "proposed", commit: plan.commit, evidence: pull.url });
   };
   async function act(step: Step) {
     const plan = readPlan(step.plan),
@@ -187,21 +188,25 @@ export function supervisor(o: {
   return {
     /** Keep what a fix run found, here in full and on the server without code or output. */
     async record(name: string, finding: { title: string }, result: Fix) {
-      const { proofs, usage: _, attempts: _a, mode, model, finding: id, reproduced: _r, ...rest } = result;
+      const { proofs, told, mode, model, finding: id, base, state, branch, commit, stopped } = result;
       const p = o.projects[name];
+      const save = (fix?: string) => {
+        if (!commit) return;
+        mkdirSync(join(home, "fixes"), { recursive: true, mode: 0o700 });
+        writeFileSync(file(commit), JSON.stringify({ fix, project: name, title: finding.title, result } satisfies Record), { mode: 0o600 });
+      };
+      // Here first: the commit exists, whether the server answers or not.
+      save();
       const { fix } = await call("fixed", {
-        ...rest, finding: id, model: mode + " " + (model ?? ""), repository: p.remote ?? name,
+        ...told, base, state, branch, commit, stopped, finding: id, model: mode + " " + (model ?? ""), repository: p.remote ?? name,
         proofs: await Promise.all(proofs.map(async ({ detail, ...x }) => ({ ...x, hash: await sha256(detail) }))),
       });
-      if (result.commit) {
-        mkdirSync(join(home, "fixes"), { recursive: true, mode: 0o700 });
-        writeFileSync(file(result.commit), JSON.stringify({ fix, project: name, title: finding.title, result } satisfies Record), { mode: 0o600 });
-      }
+      save(fix);
       return fix as string;
     },
     /**
      * Ask for a push, or for a pull request. Nothing leaves this machine until someone
-     * approves it, unless the project allows it for verified fixes that touch no build files.
+     * approves it, unless the project allows it for verified fixes of one file plus new tests.
      */
     async propose(name: string, branch: string, action: "push" | "open-pr" = "push") {
       const p = Object.hasOwn(o.projects, name) ? o.projects[name] : undefined;
@@ -214,18 +219,18 @@ export function supervisor(o: {
       if (expected === commit && action === "push") throw Error("That branch is pushed already.");
       const from = expected === none || expected === commit ? await repo.shared(await repo.fetch(p.branch), commit) : expected;
       const what = { remote: to, branch, commit, expected, from };
+      const r = recorded(commit);
+      if (action === "open-pr" && r && !r.fix) await this.record(name, { title: r.title }, r.result);
       const pr = action === "open-pr" ? await pullFor(p, repo, what) : undefined;
       if (pr) hub.parts(to);
       const plan = await pushPlan(repo, what, pr);
       const automatic =
-        p.automaticPr && !!pr && recorded(commit)!.result.state === "test-verified" &&
-        !(await repo.changes(from, commit)).some(([, path]) => runs.test(path));
-      if (gateFor(action, automatic) === "auto") {
-        try {
-          mark(home, "used", await sha256("auto " + plan));
-        } catch {
-          throw Error("This was tried before. Look at the remote, then ask for approval with automaticPr off.");
-        }
+        p.automaticPr && !!pr && r!.result.state === "test-verified" && !runs.test(r!.result.path) &&
+        (await repo.changes(from, commit)).every(([kind, path]) => path === r!.result.path || (kind === "A" && isTest(path) && !runs.test(path)));
+      const once = await sha256("auto " + plan);
+      // If it was tried before and broke off, a person decides this time.
+      if (gateFor(action, automatic) === "auto" && !existsSync(join(home, "used", once))) {
+        mark(home, "used", once);
         return { commit, plan, diff: await repo.diff(from, commit), body: pr?.body, done: await land(what, repo, pr) };
       }
       const { job } = await call("propose", { action, repository: to, base: expected, target: commit, plan });
@@ -252,7 +257,7 @@ export function supervisor(o: {
           if (happened && s.action === "open-pr") {
             const pull = await hub.find(plan.remote, plan.branch, project.into);
             happened = pull?.head === plan.commit;
-            evidence += happened ? ". " + pull!.url : ", but there is no pull request. Ask for it again.";
+            evidence += happened ? ". " + pull!.url : ". The push happened, but there is no pull request. Ask with: xenon runner pr";
             if (happened) await proposed(plan, pull!);
           }
           await call("settle", { job: s.job, n: s.n, happened, evidence });
@@ -264,10 +269,10 @@ export function supervisor(o: {
     },
     /** Merging happens on GitHub. Notice it, and keep the commit it became. */
     async watch() {
-      for (const f of (await call("open-fixes", {})).fixes as { id: string; repository: string; branch: string; target: string }[]) {
+      for (const f of (await call("open-fixes", {})).fixes as { id: string; repository: string; branch: string; target: string; evidence: string }[]) {
         try {
           const pull = await hub.find(f.repository, f.branch, known(f.repository).into);
-          if (!pull?.merged) continue;
+          if (!pull?.merged || pull.url !== f.evidence) continue;
           const more = pull.head === f.target ? "" : ", with commits that Xenon did not check";
           await call("reached", { fix: f.id, state: "merged", commit: pull.merged, evidence: pull.url + " was merged" + more });
           log("Merged: " + pull.url);

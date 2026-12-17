@@ -65,7 +65,7 @@ node apps/cli/main.ts analyze`}
         </Code>
       </section>
       <Account state={state} sync={sync} />
-      {state.accounts && <Runners state={state} />}
+      {state.accounts && <Runners state={state} busy={!!busy} sync={sync} />}
       <Engine state={state} busy={busy} sync={sync} />
     </>
   );

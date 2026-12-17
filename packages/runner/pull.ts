@@ -1,7 +1,7 @@
 import { redactCode } from "../reports/index.ts";
 import type { Fix } from "../agent/fix.ts";
 /** Kept on this machine, next to the commit it describes. */
-export type Record = { fix: string; project: string; title: string; result: Fix };
+export type Record = { fix?: string; project: string; title: string; result: Fix };
 /** A model wrote this and GitHub acts on some text: no mentions, issue links, images or HTML. */
 const plain = (s = "") =>
   redactCode(s)
@@ -17,10 +17,10 @@ const plain = (s = "") =>
 const block = (s: string) => {
   const longest = Math.max(2, ...(s.match(/`+/g) ?? []).map((t) => t.length));
   const fence = "`".repeat(longest + 1);
-  return fence + "text\n" + redactCode(s).replace(/[\x00-\x08\x0b-\x1f]/g, " ") + "\n" + fence;
+  return fence + "text\n" + redactCode(s).replace(/[\x00-\x08\x0b-\x1f\u202a-\u202e\u2066-\u2069]/g, " ") + "\n" + fence;
 };
 const meaning = {
-  "test-verified": "**Test-verified.** Xenon ran the checks below itself. It is not merged, deployed or checked in production.",
+  "test-verified": "**Test-verified.** Xenon ran the checks below itself. The same model wrote the fix and its tests, so check that the tests show the real problem. It is not merged, deployed or checked in production.",
   patched: "**Not verified.** No test or scanner could show that this fixes the problem. Review it with extra care.",
 };
 export function pullText(r: Record, changes: (readonly [string, string])[]) {

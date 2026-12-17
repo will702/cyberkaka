@@ -13,6 +13,7 @@ xenon runner work <project> <branch>
                                    Use the code tools in a sandbox: one "tool {json}" per line
 xenon runner fix <project> <finding>
                                    Let a model fix one finding, check the result, and ask for a pull request
+xenon runner pr <project> <branch>  Ask again for the pull request of a fix
 xenon runner push <project> <branch>
                                    Ask for approval to push a xenon/* branch
 
@@ -70,7 +71,7 @@ export async function runner([cmd, ...args]: string[]): Promise<unknown> {
     }
     return;
   }
-  if (cmd !== "push" && cmd !== "start" && cmd !== "fix") throw Error(usage);
+  if (cmd !== "push" && cmd !== "pr" && cmd !== "start" && cmd !== "fix") throw Error(usage);
   const me = loadIdentity(home);
   if (!me) throw Error("Pair this runner first: xenon runner pair <url>");
   const boss = supervisor({ me, call: post(me.url, me.key), home, projects: projects(), token, log: note });
@@ -102,7 +103,7 @@ export async function runner([cmd, ...args]: string[]): Promise<unknown> {
       await session.close();
     }
     await boss.record(name, { title: finding.rule + " in " + finding.path }, result);
-    const { proofs, ...shown } = result;
+    const { proofs, told: _, ...shown } = result;
     for (const x of proofs) note((x.ok ? "ok   " : "note ") + x.check);
     if (!result.commit) return shown;
     if (!p.remote?.startsWith("https://github.com/"))
@@ -110,6 +111,12 @@ export async function runner([cmd, ...args]: string[]): Promise<unknown> {
     const { plan, diff, body, done } = await boss.propose(name, branch, "open-pr");
     note([diff, body, plan].join("\n\n"));
     return { ...shown, next: done ?? "Approve the pull request in Connect while `xenon runner start` is running." };
+  }
+  if (cmd === "pr") {
+    if (args.length !== 2) throw Error(usage);
+    const { plan, diff, body, done, ...asked } = await boss.propose(args[0], args[1], "open-pr");
+    note([diff, body, plan].join("\n\n"));
+    return { ...asked, next: done ?? "Approve it in Connect while `xenon runner start` is running." };
   }
   if (cmd === "push") {
     if (args.length !== 2) throw Error(usage);

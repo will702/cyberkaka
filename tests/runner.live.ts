@@ -2,11 +2,13 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { chromium } from "playwright";
+import { bodies, type Turn } from "./fakes.ts";
 const top = mkdtempSync(join(tmpdir(), "xenon-live-")),
   url = "http://localhost:8823",
   source = join(top, "shop"),
@@ -104,6 +106,48 @@ try {
   await wait("push", () => git(remote, "branch", "--list", "xenon/*") !== "");
   assert.equal(git(remote, "rev-parse", "xenon/total"), commit);
   await page.getByText("Recent work").waitFor({ timeout: 15000 });
+  // Now a model fixes an imported finding. It is scripted, but speaks the real protocol.
+  await page.getByRole("button", { name: "Create key" }).click();
+  const client = await page.locator("figure", { hasText: "will not be shown again" }).locator("pre").innerText();
+  const report = join(top, "report.sarif");
+  writeFileSync(report, JSON.stringify({ version: "2.1.0", runs: [{ tool: { driver: { name: "custom" } }, results: [{ ruleId: "wrong-operator", level: "error", message: { text: "Total subtracts" }, locations: [{ physicalLocation: { artifactLocation: { uri: "total.js" }, region: { startLine: 1 } } }] }] }] }));
+  const asClient = { ...env, XENON_KEY: client.trim(), XENON_URL: url };
+  execFileSync(process.execPath, ["apps/cli/main.ts", "import", report], { env: asClient });
+  const [{ id }] = JSON.parse(execFileSync(process.execPath, ["apps/cli/main.ts", "findings"], { env: asClient, encoding: "utf8" }));
+  // The seeded test fails on the old code, so start from a repository where it does not exist yet.
+  git(source, "rm", "-q", "total.test.js");
+  writeFileSync(join(source, "other.test.js"), 'import test from "node:test";\ntest("runs", () => {});\n');
+  git(source, "add", "-A");
+  git(source, "commit", "-qm", "two");
+  const turns: Turn[] = [
+    [{ name: "read_file", args: { path: "total.js" } }],
+    [
+      { name: "edit_file", args: { path: "total.test.js", new: 'import test from "node:test";\nimport assert from "node:assert";\nimport { total } from "./total.js";\ntest("adds", () => assert.equal(total(2, 2), 4));\n' } },
+      { name: "edit_file", args: { path: "total.js", old: "a - b", new: "a + b" } },
+    ],
+    [{ name: "submit_fix", args: { cause: "total.js subtracts", summary: "It adds now", risk: "None known" } }],
+  ];
+  let turn = 0;
+  const seen: string[] = [];
+  const model = createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    seen.push(body + JSON.stringify(req.headers));
+    res.setHeader("content-type", "application/json");
+    const probing = body.includes("connection test");
+    if (body.includes('"stream":true')) return res.writeHead(400).end("{}");
+    res.end(JSON.stringify(bodies.compatible(probing ? (body.includes("ping") ? [{ name: "ping", args: { word: "xenon" } }] : '{"word":"xenon"}') : turns[turn++])));
+  }).listen(8828, "127.0.0.1");
+  const fixing = start("apps/cli/main.ts", ["runner", "fix", "shop", id], { ...asClient, XENON_MODEL_PROVIDER: "compatible", XENON_MODEL: "scripted", XENON_MODEL_BASE: "http://127.0.0.1:8828/v1" });
+  await wait("fix", () => fixing.child.exitCode !== null);
+  model.close();
+  assert.equal(fixing.child.exitCode, 0, fixing.out.text);
+  assert.match(fixing.out.text, /"state": "test-verified"/);
+  assert.match(fixing.out.text, /now goes to a model on this machine/);
+  await page.getByText(id + " · Test-verified").click({ timeout: 15000 });
+  await page.getByText("Remaining risk: None known").waitFor();
+  if (process.env.SHOTS) await page.locator("section", { has: page.locator("#runner-title") }).screenshot({ path: join(process.env.SHOTS, "fixes.png") });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.getByRole("button", { name: "Revoke laptop" }).click();
   await wait("revoked runner stops", () => runner!.child.exitCode !== null);
   assert.deepEqual(problems, []);
@@ -111,7 +155,7 @@ try {
   const { key } = JSON.parse(readFileSync(join(home, "runner.json"), "utf8"));
   const files = readdirSync(join(top, "data"), { recursive: true, withFileTypes: true }).filter((f) => f.isFile());
   const everything = files.map((f) => readFileSync(join(f.parentPath, f.name), "latin1")).join() + server.out.text + runner.out.text;
-  for (const secret of [key, code, env.XENON_GIT_TOKEN]) assert.ok(!everything.includes(secret));
+  for (const secret of [key, code, env.XENON_GIT_TOKEN, client.trim()]) assert.ok(!everything.includes(secret) && !seen.join().includes(secret));
   assert.equal(execFileSync("docker", ["ps", "-aq", "--filter", "label=xenon.sandbox"], { encoding: "utf8" }).trim(), "");
   console.log("Runner workflow OK");
 } catch (e) {

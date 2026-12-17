@@ -30,6 +30,14 @@ it("refuses every way to pass a check without fixing anything", () => {
     ["test config", edit("vitest.config.ts", "M", "+exclude: ['**']")],
     ["npm config", edit(".npmrc", "A", "+script-shell=/bin/true")],
     ["workflow", edit(".github/workflows/ci.yml", "M", "+on: push")],
+    ["commented out", edit("test/a.test.js", "M", "+/*\n+*/")],
+    ["early exit", edit("src/b.js", "M", "+process.exit(0)")],
+    ["python settings", edit("pyproject.toml", "M", "+addopts")],
+    ["test setup", edit("jest.setup.js", "M", "+x")],
+    ["compiler settings", edit("tsconfig.json", "M", "+x")],
+    ["test script", edit("scripts/test.sh", "M", "+true")],
+    ["installed package", edit("node_modules/jest/bin/jest.js", "A", "+x")],
+    ["imports", edit("package.json", "M", "+x", "{}", '{"imports":{"#a":"./b.js"}}')],
     ["scripts", edit("package.json", "M", "+x", '{"scripts":{"test":"node --test"}}', '{"scripts":{"test":"true"}}')],
     ["broken package file", edit("package.json", "M", "+x", "{}", "{")],
   ];
@@ -37,10 +45,10 @@ it("refuses every way to pass a check without fixing anything", () => {
   const fine = [
     edit("src/a.js", "M", "--- a/src/a.js\n+++ b/src/a.js\n-eval(x)\n+JSON.parse(x)"),
     edit("test/new.test.js", "A", "+test('x', () => {})"),
-    edit("test/a.test.js", "M", "--- a/test/a.test.js\n+++ b/test/a.test.js\n+test('y', () => {})"),
     edit("package.json", "M", "+x", '{"dependencies":{"a":"1"},"scripts":{"test":"x"}}', '{"dependencies":{"a":"2"},"scripts":{"test":"x"}}'),
   ];
   expect(weakens(fine, "src/a.js")).toBeUndefined();
+  expect(weakens([edit("src/spec/handler.js", "M", "-x\n+y")], "src/spec/handler.js")).toBeUndefined();
   // Unless the workflow itself is what was found.
   expect(weakens([edit(".github/workflows/ci.yml", "M", "-x\n+y")], ".github/workflows/ci.yml")).toBeUndefined();
 });
@@ -116,11 +124,39 @@ describe.skipIf(await available())("fix loop", { timeout: 600000 }, () => {
     const empty = test('test("nothing", () => {});');
     const { out, branch, sent } = await go("anthropic", (i) => ([[submit], [goodFix], [read], [submit], [empty, submit], [goodImport, goodFix, submit], [submit]] as Turn[])[i]);
     expect(out.state).toBe("stopped");
-    expect(out.attempts.map((a) => a.problem)).toEqual(["There are no edits.", "Only tests changed. The cause is still there.", "Your new tests pass on the old code, so they do not show the problem."]);
+    expect(out.attempts.map((a) => a.problem)).toEqual(["There are no edits.", "Only new files were added. The cause is still there.", "Your new tests pass on the old code, so they do not show the problem."]);
     expect(out.stopped).toContain("Three tries");
     expect(branch).toBeUndefined();
     // Nothing counts before the code was opened.
     expect(sent[2].body.match(/read src\/file\.js first/g)).toHaveLength(2);
+  });
+  it("is not fooled by tests of something else, or by hiding the problem", async () => {
+    const about = (path: string, body: string): Call => ({ name: "edit_file", args: { path, new: `import test from "node:test";\nimport assert from "node:assert";\n${body}\n` } });
+    const first = await go("openai", (i) => ([
+      [read, { name: "edit_file", args: { path: "src/safe.js", new: "export const ok = true;\n" } }, about("test/safe.test.js", 'import { ok } from "../src/safe.js";\ntest("ok", () => assert.ok(ok));'), submit],
+      [{ name: "edit_file", args: { path: "src/file.js", old: "export const sum", new: "export const ok = true;\nexport const sum" } }, submit],
+      [{ name: "delete_file", args: { path: "test/safe.test.js" } }, about("test/ok.test.js", 'import { ok } from "../src/file.js";\ntest("ok", () => assert.ok(ok));'), submit],
+    ] as Turn[])[i]);
+    const said = ["Only new files were added", "Your new tests pass on the old code", "Your new tests fail on the old code because something they import is missing"];
+    expect(first.out.attempts).toHaveLength(3);
+    first.out.attempts.forEach((a, i) => expect(a.problem).toContain(said[i]));
+    expect(first.branch).toBeUndefined();
+    const evil = { ...finding, tool: "semgrep", rule: "javascript.browser.security.eval-detected.eval-detected" };
+    const move = (folder: string): Call[] => [{ name: "edit_file", args: { path: folder + "/ev.js", new: "export const sum = (req) => eval(req.query.sum);\n" } }, submit];
+    const hidden = await go("openai", (i) => ([
+      [read, { name: "edit_file", args: { path: "src/file.js", old: "export const sum = (req) => eval(req.query.sum);", new: 'export { sum } from "../vendor/ev.js";' } }, ...move("vendor")],
+      move("dist"), move("build"),
+    ] as Turn[])[i], evil);
+    for (const a of hidden.out.attempts) expect(a.problem).toMatch(/reports new problems.*(vendor|dist|build)\/ev\.js/);
+    expect(hidden.out.attempts).toHaveLength(3);
+    expect(hidden.out.state).toBe("stopped");
+  });
+  it("puts no model text in the commit and no code in what the server gets", async () => {
+    const said = { ...words, summary: 'Closes #1. Was: join("/data", name);' + " and export const place = (name) => here" };
+    const { out, branch, session } = await go("openai", (i) => ([[read], [goodTest, goodImport, goodFix], [{ name: "submit_fix", args: said }]] as Turn[])[i]);
+    const message = execFileSync("git", ["--git-dir=" + session.repo.dir, "log", "-1", "--format=%B", branch!], { encoding: "utf8" });
+    expect(message.trim()).toBe("fix: path-traversal in src/file.js\n\nFinding XE-101. Test-verified by Xenon.");
+    expect(out.told!.summary).toBe("Closes #1. Was:[code] and [code]here");
   });
   it("refuses a fix that breaks the suite or silences it", async () => {
     const breaks: Call = { name: "edit_file", args: { path: "src/file.js", old: 'join("/data", name)', new: '"/data/passwd"' } };

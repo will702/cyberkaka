@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { startAuthentication } from "@simplewebauthn/browser";
 import type { View } from "../../../packages/shared/state.ts";
-import { request } from "./lib.ts";
+import { request, type Sync } from "./lib.ts";
 import { Code } from "./parts.tsx";
 
 type Step = { n: number; action: string; plan: string; hash: string; status: string; gate: string; output: string | null };
@@ -12,6 +12,7 @@ type Fix = {
   states: { state: string; target: string; evidence: string }[];
 };
 type Info = {
+  version: number;
   fixes: Fix[];
   runners: { id: string; name: string; seen: number | null }[];
   jobs: { id: string; kind: string; repository: string; status: string; steps: Step[] }[];
@@ -26,11 +27,18 @@ const reached: Record<string, string> = {
 };
 /** GitHub addresses come from the runner. Anything else stays text. */
 const link = (s: string) => /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+(?=$| )/.exec(s)?.[0];
+const checks = (evidence: string) => {
+  try {
+    return (JSON.parse(evidence) as { check: string; ok: boolean }[]).map((p) => p.check + (p.ok ? " ✓" : "")).join(", ");
+  } catch {
+    return undefined;
+  }
+};
 const ago = (time: number | null) =>
   !time ? "never seen" : Date.now() - time < 60000 ? "online" : "last seen " + new Date(time).toLocaleString("en-GB");
 
 /** Only shown when signed in on a server that runs jobs. */
-export function Runners({ state }: { state: View }) {
+export function Runners({ state, busy: working, sync }: { state: View; busy: boolean; sync: Sync }) {
   const [info, setInfo] = useState<Info>();
   const [code, setCode] = useState("");
   const [known, setKnown] = useState(0);
@@ -45,6 +53,11 @@ export function Runners({ state }: { state: View }) {
     const timer = setInterval(load, 10000);
     return () => clearInterval(timer);
   }, [load, state]);
+  // Pairing, approvals and the runner itself write to the log, which makes this page out of date.
+  const behind = !!info && info.version > state.version;
+  useEffect(() => {
+    if (behind && !working) void sync();
+  }, [behind, working, sync]);
   if (!info) return null;
   const act = async (work: () => Promise<unknown>) => {
     setBusy(true);
@@ -158,11 +171,10 @@ export function Runners({ state }: { state: View }) {
                   {f.states.map((s) => (
                     <li key={s.state}>
                       {reached[s.state]} at <code>{s.target.slice(0, 10)}</code>{" "}
-                      {s.evidence.startsWith("[")
-                        ? (JSON.parse(s.evidence) as { check: string; ok: boolean }[]).map((p) => p.check + (p.ok ? " ✓" : "")).join(", ")
-                        : link(s.evidence)
+                      {checks(s.evidence) ??
+                        (link(s.evidence)
                           ? <a href={link(s.evidence)} rel="noreferrer">{s.evidence}</a>
-                          : s.evidence}
+                          : s.evidence)}
                     </li>
                   ))}
                 </ul>

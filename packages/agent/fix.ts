@@ -11,6 +11,8 @@ export type Fix = {
   mode: string;
   model?: string;
   finding: string;
+  /** The file the finding is in. */
+  path: string;
   base: string;
   /** `patched` is committed but unproven. `stopped` left nothing behind. */
   state: "test-verified" | "patched" | "false-positive" | "stopped";
@@ -22,6 +24,8 @@ export type Fix = {
   risk?: string;
   /** For a false positive: what a person has to judge. */
   reasons?: string;
+  /** The same words without any code in them, for the server. */
+  told?: { cause?: string; summary?: string; risk?: string; reasons?: string };
   proofs: Proof[];
   attempts: { problem: string }[];
   usage: Usage;
@@ -73,10 +77,14 @@ Never output secrets. If you find one, report its location and type only.
 How this work goes:
 1. Read the file the finding names. Edits are refused until you have.
 2. If the finding is wrong, call false_positive with your reasons.
-3. Otherwise add a test that fails because of the problem, in a new test file, where the project has tests.
-4. Make the smallest fix and run the tests.
+3. Otherwise add a new test file that fails because of the problem, where the project has tests. Test behaviour the old code already has, through names it already exports.
+4. Make the smallest fix, for every place in that file with the same problem, and run the tests.
 5. Call submit_fix. If it is refused, read why and improve the fix.
-Never disable a test, suppress a rule or weaken a check. Existing tests may not be changed.`;
+Never disable a test, suppress a rule or weaken a check. Existing tests, build files and settings may not be changed. Do not quote code in what you hand in; name files and lines.`;
+const bare = (s: string) => s.replace(/[^\w./ -]/g, "").slice(0, 200);
+/** A test that cannot even load says nothing about the finding. */
+const missing =
+  /ERR_MODULE_NOT_FOUND|Cannot find (module|package)|does not provide an export|has no exported member|is not exported|ModuleNotFoundError|ImportError|is not a function/;
 const same = (a: string, b: string) => a === b || a.endsWith("." + b) || b.endsWith("." + a);
 const tail = (s: string, max = 3000) => (s.length > max ? "…" + s.slice(-max) : s);
 export async function fix(
@@ -89,18 +97,21 @@ export async function fix(
     { own: x } = session;
   const scanner = Object.hasOwn(scanners, finding.tool) ? (finding.tool as Scanner) : undefined;
   const out: Fix = {
-    ...credit(engine), finding: finding.id, base: session.base, state: "stopped",
+    ...credit(engine), finding: finding.id, path: finding.path, base: session.base, state: "stopped",
     reproduced: false, proofs: [], attempts: [], usage: { calls: 0, input: 0, output: 0 },
   };
   const tally = (found: Finding[]) => {
     const count = new Map<string, number>();
     for (const f of found) count.set(f.rule + " in " + f.path, (count.get(f.rule + " in " + f.path) ?? 0) + f.refs.length);
-    return { count, hits: found.filter((f) => same(f.rule, finding.rule) && f.path === finding.path).reduce((n, f) => n + f.refs.length, 0) };
+    // npm audit has one rule for everything, so the package tells its findings apart.
+    const part = (f: Finding) => (f.tool === "npm-audit" ? f.title.split(" · ")[0] : "");
+    return { count, hits: found.filter((f) => same(f.rule, finding.rule) && f.path === finding.path && part(f) === part(finding)).reduce((n, f) => n + f.refs.length, 0) };
   };
   // What is true before anyone touches the code. The model's word is never used for this.
   log("Checking the code as it is now");
-  await session.call("install", {});
-  const suite = x.canTest ? await x.testBefore() : undefined;
+  const suite = x.canTest
+    ? await x.testBefore().catch((e: Error) => ({ exitCode: 1, output: e.message }))
+    : undefined;
   const first = scanner && tally(await x.scan(scanner, "before"));
   if (first?.hits) out.reproduced = true;
   if (first) out.proofs.push({ check: "Scanner before", ok: first.hits > 0, detail: `${scanner} reports ${finding.rule} in ${finding.path} ${first.hits} times.`, tree: session.base });
@@ -111,6 +122,28 @@ export async function fix(
   }
   let opened = false,
     done = false;
+  /** Lines of code and output the model was shown, so they can be taken out of what the server gets. */
+  const shown = new Set<string>();
+  const notice = (a: { text?: string; matches?: string[]; diff?: string; output?: string }) => {
+    for (const line of [a.text, a.diff, a.output, ...(a.matches ?? [])].join("\n").split("\n"))
+      if (!/^(diff |index |--- |\+\+\+ |@@ )/.test(line)) shown.add(line.replace(/^\d+\t|^[^:\s]+:\d+:|^[+-]/, "").trim());
+  };
+  /** Cut every stretch of 20 characters or more that also stands in the code. */
+  const strip = (s = "") => {
+    const code = [...shown].join("\n");
+    let kept = "";
+    for (let i = 0; i < s.length; ) {
+      let n = 20;
+      if (i + n > s.length || !code.includes(s.slice(i, i + n))) {
+        kept += s[i++];
+        continue;
+      }
+      while (i + n < s.length && code.includes(s.slice(i, i + n + 1))) n++;
+      kept += "[code]";
+      i += n;
+    }
+    return kept || undefined;
+  };
   async function judge(): Promise<string | undefined> {
     const changes = await x.changes();
     if (!changes.length) return "There are no edits.";
@@ -123,32 +156,34 @@ export async function fix(
     if (weak) return weak;
     const proofs: Proof[] = [],
       tree = x.tree();
-    const added = changes.filter(([kind, path]) => isTest(path) && kind !== "D").map(([, path]) => path);
-    if (added.length === changes.length) return "Only tests changed. The cause is still there.";
+    const added = changes.filter(([kind]) => kind === "A").map(([, path]) => path),
+      tests = added.filter(isTest);
+    if (added.length === changes.length) return "Only new files were added. The cause is still there.";
+    // A proof has to be about the finding, not about something else that was edited too.
+    const touched = changes.some(([kind, path]) => path === finding.path && kind !== "A");
     let proven = false;
     if (x.canTest) {
-      if (edits.some((e) => /(^|\/)package(-lock)?\.json$/.test(e.path))) {
-        const r = (await session.call("install", {})) as { exitCode?: number; output?: string; error?: string };
-        if (r.exitCode !== 0) return "The dependencies do not install:\n" + tail(r.error ?? r.output ?? "");
-      }
-      if (added.length) {
+      if (tests.length) {
+        // New files are there too, so a test of one of those passes here and proves nothing.
         const before = await x.testBefore(added);
         if (before.exitCode === 0 || before.stopped)
           return "Your new tests pass on the old code, so they do not show the problem.";
+        if (missing.test(before.output))
+          return "Your new tests fail on the old code because something they import is missing there, not because of the problem. Test behaviour the old code already has.";
         proofs.push({ check: "New tests on the old code", ok: true, detail: "They fail, as they should.\n" + tail(before.output, 1500), tree: before.tree });
       }
-      const after = (await session.call("run_tests", {})) as { exitCode: number; output: string; stopped?: string };
-      if (after.exitCode !== 0 || after.stopped) return "The test suite fails:\n" + tail(after.output);
-      proofs.push({ check: "Whole suite", ok: true, detail: tail(after.output, 1500), tree });
-      proven = added.length > 0;
+      const after = (await session.call("run_tests", {})) as { exitCode?: number; output?: string; stopped?: string; error?: string };
+      if (after.exitCode !== 0 || after.stopped) return "The test suite fails:\n" + tail(after.error ?? after.output ?? "");
+      proofs.push({ check: "Whole suite", ok: true, detail: tail(after.output ?? "", 1500), tree });
+      proven = tests.length > 0 && touched;
     }
     if (first) {
       const now = tally(await x.scan(scanner!, "now"));
-      if (first.hits && now.hits >= first.hits) return `${scanner} still reports ${finding.rule} in ${finding.path}.`;
+      if (first.hits && now.hits) return `${scanner} still reports ${finding.rule} in ${finding.path}, ${now.hits} times.`;
       const fresh = [...now.count].filter(([key, n]) => n > (first.count.get(key) ?? 0)).map(([key]) => key);
       if (fresh.length) return `${scanner} reports new problems: ` + fresh.slice(0, 5).join("; ");
       proofs.push({ check: "Scanner after", ok: true, detail: `${scanner} reports it ${now.hits} times, and nothing new.`, tree });
-      if (first.hits) proven = true;
+      if (first.hits && touched) proven = true;
     }
     out.proofs.push(...proofs);
     out.state = proven ? "test-verified" : "patched";
@@ -192,6 +227,8 @@ export async function fix(
       }
       if ((name === "edit_file" || name === "delete_file") && !opened) return { error: "read " + finding.path + " first" };
       const answer = await session.call(name, args);
+      notice(answer as object);
+      if (name === "edit_file") notice({ text: String((args as { new?: unknown })?.new) });
       if (name === "read_file" && (args as { path?: unknown })?.path === finding.path && !(answer as { error?: string }).error) opened = true;
       return answer;
     },
@@ -201,11 +238,13 @@ export async function fix(
     caps: { ...fixLimits, ...o.caps },
     signal: o.signal,
   });
+  out.told = { cause: strip(out.cause), summary: strip(out.summary), risk: strip(out.risk), reasons: strip(out.reasons) };
   out.usage = result.usage;
   if (!done) out.stopped = result.stopped ?? "The agent ended without handing in a fix.";
   if (out.state === "test-verified" || out.state === "patched") {
     const saved = (await session.call("git_commit", {
-      message: `fix: ${finding.rule} in ${finding.path}\n\nFinding ${finding.id}\n\nCause: ${out.cause}\n\n${out.summary}`,
+      // Fixed text only. GitHub acts on words like "closes" in a commit.
+      message: `fix: ${bare(finding.rule)} in ${bare(finding.path)}\n\nFinding ${bare(finding.id)}. ${out.state === "test-verified" ? "Test-verified by Xenon." : "Not verified."}`,
     })) as { commit?: string; error?: string };
     if (!saved.commit) {
       out.state = "stopped";

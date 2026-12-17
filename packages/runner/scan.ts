@@ -7,7 +7,10 @@ const images = {
   trivy: "aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36",
 } as const;
 const rulesUrl = "https://semgrep.dev/c/p/default";
-async function rules() {
+/** Downloaded once, so a scan before and one after a fix use the same rules. */
+let kept: Promise<Buffer> | undefined;
+const rules = () => (kept ??= download().catch((e) => ((kept = undefined), Promise.reject(e))));
+async function download() {
   const res = await fetch(rulesUrl, { redirect: "error", signal: AbortSignal.timeout(60000) });
   if (!res.ok) throw Error("The Semgrep rules could not be downloaded (" + res.status + ").");
   return Buffer.from(await res.arrayBuffer());
@@ -41,7 +44,7 @@ export async function scanWork(name: Scanner, work: Work, signal?: AbortSignal):
     let command: string[];
     if (name === "semgrep") {
       await box.write("rules.yml", await rules());
-      command = ["semgrep", "scan", "--sarif", "--quiet", "--metrics=off", "--disable-version-check", "--jobs=2", "--disable-nosem", "--no-git-ignore", "--config=../rules.yml", "."];
+      command = ["semgrep", "scan", "--sarif", "--quiet", "--metrics=off", "--disable-version-check", "--jobs=2", "--disable-nosem", "--no-git-ignore", "--max-target-bytes=0", "--config=../rules.yml", "."];
     } else {
       const cache = "--cache-dir=/work/cache";
       await run({
@@ -56,6 +59,8 @@ export async function scanWork(name: Scanner, work: Work, signal?: AbortSignal):
     await box.fill(await work.tar("code/"));
     // The code being scanned does not get to say what to skip.
     await run({ command: ["find", "code", "-name", ".semgrepignore", "-delete"] });
+    // Without this file Semgrep skips folders like vendor/, dist/ and test/.
+    await box.write("code/.semgrepignore", "# nothing\n");
     await box.write("none.yaml", "{}");
     await box.write("none", "");
     return scanners[name].convert(await run({ command, image, folder: "code" }));
