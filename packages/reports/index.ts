@@ -48,13 +48,14 @@ export type Finding = {
 };
 export const levels = ["error", "warning", "note", "none", "unknown"];
 export function clean(s: string) {
-  return s
+  const out = s
     .replace(
       /(?:bearer\s+|(?:password|secret|token|api[_-]?key)\s*[:=]\s*)\S+|[\w.+-]+@[\w.-]+|[\w-]{28,}/gi,
       "[redacted]",
     )
-    .replace(/[\x00-\x1f\u202a-\u202e]/g, " ")
-    .slice(0, 180);
+    .replace(/[\x00-\x1f\u202a-\u202e]/g, " ");
+  // Cut between words, so half a path or secret never survives.
+  return out.length > 180 ? out.slice(0, 180).replace(/\s\S*$/, "") : out;
 }
 export async function parse(input: unknown) {
   const data = report.parse(input);

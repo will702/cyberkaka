@@ -138,7 +138,7 @@ export async function verifyFixes(
       }),
     );
     if (input.summary) summary = s.names.reveal(input.summary, 800);
-    s.trace.push("verify · " + input.items.length + " verdicts");
+    s.trace.push("verify · " + input.items.length + (input.items.length === 1 ? " verdict" : " verdicts"));
     return { ok: true, verified: items.length, expected };
   });
   const checked = (out: unknown) => {

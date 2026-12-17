@@ -95,11 +95,14 @@ npm run dev
 
 Buka http://127.0.0.1:8787. Peramban menerima ruang PasarKita tersendiri melalui kuki HttpOnly selama 30 hari. Tidak perlu akun atau kata sandi. Gunakan profil baru untuk memulai ruang terpisah. Perubahan antarmuka memerlukan pembangunan ulang.
 
-1. Lihat 24 entri yang dikelompokkan menjadi 6 temuan. Buka salah satu baris untuk melihat referensi sumber.
-2. Jalankan analisis. Periksa catatan pemanggilan alat, lalu pilih **Tinjau usulan**.
-3. Edit tindakan dan kriteria. Setujui dua usulan dan tolak satu. Periksa dua tiket terbuka serta riwayatnya.
-4. Di **Perbandingan**, pilih contoh lanjutan. Dua temuan tidak muncul lagi, empat tetap terlihat dan satu baru muncul. Konfirmasi penyelesaian hanya setelah memeriksa ulang bukti.
-5. Impor contoh awal untuk memulai tinjauan berikutnya. Tiket lama tetap tersimpan. Gunakan tombol muat ulang setelah perubahan dari klien lain.
+Antarmuka web berbahasa Inggris.
+
+1. Buka **Open workspace**. 24 entri dikelompokkan menjadi 6 temuan. Buka salah satu baris untuk melihat referensi sumber.
+2. Di **Review**, pilih **Run analysis**. Buka rincian langkah untuk memeriksa pemanggilan alat.
+3. Edit tindakan dan kriteria. Setujui dua usulan dan tolak satu. Periksa dua tiket terbuka di **Tickets**.
+4. Di **Compare**, pilih **Use sample follow-up**, lalu **Check fixes**. Dua temuan tidak muncul lagi, empat tetap terlihat dan satu baru muncul. Konfirmasi penyelesaian hanya setelah memeriksa ulang bukti.
+5. Di **Ledger**, lihat hasil verifikasi catatan dan simpan tanda terima.
+6. Impor contoh awal untuk memulai tinjauan berikutnya. Tiket dan catatan lama tetap tersimpan.
 
 ## Server sendiri dengan Docker
 
@@ -132,11 +135,17 @@ Tanpa kunci, demo menggunakan aturan deterministik yang ditandai di layar. Untuk
 
 Agen Gemini memanggil alat bertahap: konteks proyek, inventaris temuan, bukti untuk temuan yang dipilih, keputusan manusia sebelumnya, lalu usulan dan catatan penundaan. Tujuan analisis bisa dipilih atau ditulis bebas hingga 300 karakter; batas usulan diatur 3–20. Setiap usulan berisi penanggung jawab, tindakan, kriteria penerimaan, alasan prioritas, serta perkiraan kategori OWASP, CWE dari daftar tetap dan tingkat keyakinan. Temuan yang tidak diusulkan dicatat sebagai ditunda beserta alasannya; catatan ini bukan keputusan.
 
-Model menerima ID, tingkat, aturan dan judul yang telah disamarkan untuk seluruh temuan, serta alat, lokasi berkas dan nomor baris yang telah disamarkan hanya untuk temuan yang diminta lewat alat bukti. Referensi sumber tidak dikirim. Server menolak ID yang belum diperiksa, CWE di luar daftar dan jumlah usulan yang tidak sesuai di ruang demo; penolakan dikembalikan ke model untuk diperbaiki dalam batas 12 langkah dan 90 detik. Satu kegagalan jaringan dicoba ulang sekali. Jika model gagal total, analisis berhenti dan keputusan sebelumnya tetap tersimpan. Hasil sebagian ditandai. Penggunaan token tercatat pada jejak. Hasil ini tidak membuktikan adanya kerentanan maupun keberhasilan perbaikan.
+Model menerima ID, tingkat, aturan dan judul yang telah disamarkan untuk seluruh temuan, serta alat, alias lokasi berkas (misalnya `file-01.ts`) dan nomor baris hanya untuk temuan yang diminta lewat alat bukti. Lokasi berkas asli tidak dikirim, termasuk yang Anda ketik di tujuan atau pertanyaan, dan baru dikembalikan saat jawaban ditampilkan. Jalur di dalam teks bebas dikenali dengan pola, jadi tetap gunakan laporan yang sudah dibersihkan. Keputusan sebelumnya, tujuan dan pertanyaan ikut dikirim. Referensi sumber tidak dikirim. Server menolak ID yang belum diperiksa, CWE di luar daftar dan jumlah usulan yang tidak sesuai di ruang demo; penolakan dikembalikan ke model untuk diperbaiki dalam batas 12 langkah dan 90 detik. Satu kegagalan jaringan dicoba ulang sekali. Jika model gagal total, analisis berhenti dan keputusan sebelumnya tetap tersimpan. Hasil sebagian ditandai. Penggunaan token tercatat pada jejak. Hasil ini tidak membuktikan adanya kerentanan maupun keberhasilan perbaikan.
 
-Setelah laporan lanjutan dimuat, **Minta agen menilai perbaikan** meminta agen menilai setiap temuan yang hilang, bertahan atau baru: kemungkinan diperbaiki, perlu pemindaian ulang, masih terlihat atau temuan baru. Penilaian ini saran; status tiket hanya berubah lewat tombol konfirmasi di web. Tanpa kunci, pembanding memakai aturan lokal yang konservatif.
+Setelah laporan lanjutan dimuat, **Check fixes** meminta agen menilai setiap temuan yang hilang, bertahan atau baru: kemungkinan diperbaiki, perlu pemindaian ulang, masih terlihat atau temuan baru. Penilaian ini saran; status tiket hanya berubah lewat tombol konfirmasi di web. Tanpa kunci, pembanding memakai aturan lokal yang konservatif.
 
-**Tanya agen** menyediakan tanya jawab tentang laporan aktif di web. Jawaban ditulis dalam bahasa Indonesia dan boleh merujuk temuan yang sudah diperiksa agen; rujukan ditampilkan sebagai tautan ke bukti. Dua puluh pesan terakhir disimpan per ruang dan dihapus saat laporan baru diimpor.
+**Ask the agent** menyediakan tanya jawab tentang laporan aktif di web. Jawaban ditulis dalam bahasa Inggris dan boleh merujuk temuan yang sudah diperiksa agen; rujukan ditampilkan sebagai tautan ke bukti. Dua puluh pesan terakhir disimpan per ruang dan dihapus saat laporan baru diimpor.
+
+## Catatan tersegel
+
+Setiap perubahan ruang disimpan dengan hash SHA-256 yang mencakup hash entri sebelumnya, waktu, peristiwa dan isi ruang. `GET /api/proof` mengembalikan seluruh rantai, dan halaman **Ledger** menghitung ulang semuanya di peramban. Mengubah, menghapus atau menukar entri akan terdeteksi.
+
+Ini bukan blockchain. Pengelola server dapat menulis ulang seluruh catatan. Tanda terima yang Anda simpan mengungkap penulisan ulang sampai entri itu, bukan entri sesudahnya. Entri sebelum migrasi `0002.sql` tidak tersegel.
 
 ## Format dan batas data
 
@@ -189,6 +198,6 @@ Untuk penerapan terpisah, buat D1 dengan `wrangler d1 create cyberkaka`, ganti n
 
 ## Teknologi dan atribusi
 
-React, React DOM, Hono, Zod, SDK MCP TypeScript, Vite, Tailwind CSS dan Vitest (MIT), Lucide React (ISC), TypeScript dan Playwright (Apache-2.0). Ketentuan penyedia berlaku untuk Cloudflare dan Gemini. Lisensi dependensi tetap milik masing-masing pemegang hak. Belum ada lisensi distribusi yang ditetapkan tim untuk kode proyek.
+React, React DOM, Hono, Zod, SDK MCP TypeScript, Vite, Phosphor Icons dan Vitest (MIT), Source Serif 4, Geist dan JetBrains Mono (OFL-1.1), TypeScript dan Playwright (Apache-2.0). Ketentuan penyedia berlaku untuk Cloudflare dan Gemini. Lisensi dependensi tetap milik masing-masing pemegang hak. Belum ada lisensi distribusi yang ditetapkan tim untuk kode proyek.
 
 Referensi desain teknis meliputi [GitHub SARIF](https://docs.github.com/en/code-security/reference/code-scanning/sarif-files/sarif-support), [DefectDojo](https://github.com/DefectDojo/django-DefectDojo) dan [Cloudflare Security Audit Skill](https://github.com/cloudflare/security-audit-skill). Data PasarKita sepenuhnya sintetis. Lihat [catatan kompetisi](docs/competition/README.md) untuk batas verifikasi dan penggunaan AI.

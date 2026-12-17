@@ -48,6 +48,8 @@ it("seals every change and detects edits, gaps and silent state changes", async 
   db.prepare("UPDATE history SET event='edited' WHERE version=2").run();
   const tampered = await proof(web);
   expect(await verifyChain(tampered.entries, tampered.state)).toMatchObject({ ok: false, broken: 2 });
+  const inserted = { ...entries[0], version: -1, hash: null, event: "fake" };
+  expect(await verifyChain([inserted, ...entries], state)).toMatchObject({ ok: false, broken: -1 });
   const other = browser();
   expect((await other("proof")).status).toBe(401);
 });
@@ -146,4 +148,26 @@ it("reports a rejected decision to the agent once", async () => {
   } finally {
     vi.unstubAllGlobals();
   }
+});
+it("masks awkward paths and restores aliases in one pass", async () => {
+  const finding = (path: string, i: number) => ({
+    id: "CK-" + i, key: path, rule: "R", tool: "T", title: "t", path, level: "error", refs: [], conflict: false,
+  });
+  const names = aliases(["src/file-02.ts", "lib/x.ts", "a/index.ts", "b/index.ts", "Dockerfile"].map(finding));
+  for (const path of [
+    "/Users/alice/.aws/credentials",
+    "C:\\Users\\alice\\corp-repo\\src\\pay.ts",
+    "services/billing/internal/",
+    "/home/alice/acme-payments/bin/run",
+    "services/acme-payments/cust",
+  ])
+    expect(names.hide("Leak in " + path + " today")).toBe("Leak in [path] today");
+  expect(names.hide("Dockerfile")).toBe("file-05");
+  expect(names.hide("index.ts")).toBe("file-03.ts or file-04.ts");
+  expect(names.rule("Users.alice.acme.rules.no-eval")).toBe("rules.no-eval");
+  expect(names.rule("LOG-01")).toBe("LOG-01");
+  expect(names.reveal("see file-01.ts.", 450)).toBe("see src/file-02.ts.");
+  const report = structuredClone(before);
+  report.runs[0].results[0].message.text = "word ".repeat(33) + "services/acme-payments/customer.ts";
+  expect((await parse(report)).map((f) => f.title).join()).not.toContain("acme");
 });

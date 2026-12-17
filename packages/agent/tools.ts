@@ -42,46 +42,59 @@ export const attempt =
   };
 const text = (s: string) => clean(s);
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const whole = (s: string) =>
-  new RegExp("(?<![\\w-])" + escape(s) + "(?![\\w-])", "g");
 /** Stable stand-ins for file paths, so real ones never reach the model. */
 export function aliases(findings: Finding[]) {
-  const paths = [...new Set(findings.map((f) => f.path))];
-  const list = paths.map((path, i) => {
-    const base = path.split("/").pop()!,
-      ext = base.match(/\.[a-z]\w{0,5}$/i)?.[0] ?? "";
-    return {
-      path,
-      base,
-      alias: "file-" + String(i + 1).padStart(2, "0") + ext,
-    };
-  });
-  const names = list
-    .flatMap(({ path, base, alias }) => [
-      [path, alias],
-      [base, alias],
-    ])
-    .filter(([name]) => /[./]/.test(name))
-    .sort((a, b) => b[0].length - a[0].length)
-    .map(([name, alias]) => [whole(name), alias] as const);
-  const restore = (s: string, key: "path" | "base") =>
-    list.reduce((out, v) => out.replace(whole(v.alias), () => v[key]), s);
+  const paths = [...new Set(findings.map((f) => f.path))],
+    byPath = new Map<string, string>(),
+    byAlias = new Map<string, string>(),
+    names = new Map<string, string>();
+  for (const [i, path] of paths.entries()) {
+    const base = basename(path),
+      ext = base.match(/\.[a-z]\w{0,5}$/i)?.[0] ?? "",
+      alias = "file-" + String(i + 1).padStart(2, "0") + ext;
+    byPath.set(path, alias);
+    byAlias.set(alias, path);
+    // Two folders can hold the same filename; name every candidate.
+    const other = names.get(base);
+    names.set(base, other ? other + " or " + alias : alias);
+  }
+  for (const [path, alias] of byPath) names.set(path, alias);
+  const known = [...names.keys()]
+    .filter((name) => name.length > 2)
+    .sort((a, b) => b.length - a.length);
+  const pattern =
+    known.length > 0 &&
+    new RegExp(
+      "(?<![\\w-])(?:" + known.map(escape).join("|") + ")(?![\\w-])",
+      "g",
+    );
+  const hide = (s: string) =>
+    (pattern ? s.replace(pattern, (name) => names.get(name)!) : s)
+      // Anything else joined by slashes, with or without an extension.
+      .replace(/(?:\b[a-z]:)?[\w.@~+%-]*(?:[\\/]+[\w.@~+%-]+)+[\\/]*/gi, "[path]");
+  const restore = (s: string, show: (path: string) => string) =>
+    s.replace(
+      /(?<![\w-])file-\d{2,}(?:\.[a-z]\w{0,5})?(?![\w-])/gi,
+      (alias) => (byAlias.has(alias) ? show(byAlias.get(alias)!) : alias),
+    );
   return {
-    path: (path: string) => list.find((v) => v.path === path)!.alias,
-    hide: (s: string) =>
-      names
-        .reduce((out, [name, alias]) => out.replace(name, alias), s)
-        .replace(/(?:[\w.@~-]*\/)+[\w.-]+\.[a-z]\w{0,5}\b/gi, "[path]"),
+    path: (path: string) => byPath.get(path)!,
+    hide,
+    /** Local Semgrep rules are named after their folders: keep the last parts. */
+    rule: (rule: string) => hide(rule.split(".").slice(-2).join(".")),
     /** Put real paths back for people, within a field's length limit. */
     reveal: (s: string, max: number) =>
-      [restore(s, "path"), restore(s, "base")].find((v) => v.length <= max) ??
-      s,
+      [restore(s, (path) => path), restore(s, basename)].find(
+        (v) => v.length <= max,
+      ) ?? s,
   };
 }
+const basename = (path: string) =>
+  path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 const show = (f: Finding, names: ReturnType<typeof aliases>) => ({
   id: f.id,
-  rule: text(f.rule),
-  tool: text(f.tool),
+  rule: names.rule(text(f.rule)),
+  tool: names.hide(text(f.tool)),
   title: names.hide(text(f.title)),
   path: names.path(f.path),
   ...(f.line ? { line: f.line } : {}),
@@ -195,7 +208,7 @@ export function session(ctx: Context) {
           .map((f) => ({
             id: f.id,
             level: f.level,
-            rule: text(f.rule),
+            rule: names.rule(text(f.rule)),
             title: names.hide(text(f.title)),
             count: f.refs.length,
             conflict: f.conflict,
@@ -232,7 +245,7 @@ export function session(ctx: Context) {
       return {
         decisions: rows.map((d) => ({
           id: d.id,
-          rule: text(d.rule),
+          rule: names.rule(text(d.rule)),
           title: names.hide(text(d.title)),
           status: d.status,
           owner: names.hide(text(d.owner)),

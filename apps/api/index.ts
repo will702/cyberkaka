@@ -220,16 +220,15 @@ app.all("/api/:action", async (c) => {
       delete data.verification;
       data.decisions = [];
       data.chat = [];
-      event = "Import · " + report + " · " + findings.length + " findings";
+      event = "Report imported · " + findings.length + " findings · " + report;
     } else {
       data.after = align(data.findings, findings);
       delete data.verification;
       event =
-        "Compare · " +
-        report +
-        " · " +
+        "Follow-up loaded · " +
         compare(data.findings, findings).missing.length +
-        " not seen";
+        " not seen · " +
+        report;
     }
   } else if (action === "analyze") {
     if (data.decisions.length)
@@ -257,7 +256,8 @@ app.all("/api/:action", async (c) => {
           "The analysis failed. Try again. Earlier decisions are still saved.",
       });
     });
-    event = data.run.mode + " · " + data.run.trace.join(" → ");
+    event =
+      "Analysis by " + data.run.mode + " · " + data.run.trace.join(" → ");
   } else if (action === "verify") {
     if (!data.after) throw bad("Load a follow-up report first.");
     data.verification = await verifyFixes(data.findings, data.after, c.env, {
@@ -267,8 +267,9 @@ app.all("/api/:action", async (c) => {
       throw new HTTPException(503, { message: "The fix check failed. Try again." });
     });
     event =
+      "Fix check by " +
       data.verification.mode +
-      " fix check · " +
+      " · " +
       data.verification.trace.join(" → ");
   } else if (action === "ask") {
     if (!c.env.GEMINI_API_KEY) throw bad("Agent chat needs a Gemini key.");
@@ -283,7 +284,7 @@ app.all("/api/:action", async (c) => {
       throw new HTTPException(503, { message: "The agent did not answer. Try again." });
     });
     data.chat = [...(data.chat ?? []), message].slice(-20);
-    event = "Question · " + question.slice(0, 80);
+    event = "Question to the agent · " + question.slice(0, 80);
   } else if (action === "decide") {
     const input = z
       .object({

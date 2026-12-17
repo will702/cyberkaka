@@ -39,6 +39,15 @@ export async function verifyChain(
     broken,
     reason,
   });
+  // Entries from before sealing run 1, 2, 3 up to the first sealed one. Anything
+  // else was inserted later.
+  const odd = entries
+    .slice(0, unsealed)
+    .findIndex((e, i) => e.version !== i + 1);
+  if (odd >= 0)
+    return fail(entries[odd].version, "It does not belong in this log.");
+  if (unsealed && start >= 0 && entries[start].version !== unsealed + 1)
+    return fail(entries[start].version, "An entry before it is missing.");
   let last: Entry | undefined;
   for (const e of entries.slice(unsealed)) {
     if (e.prev !== (last?.hash ?? genesis))

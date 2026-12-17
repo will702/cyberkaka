@@ -311,7 +311,7 @@ it("feeds earlier human decisions back and leaves every decision to the web", as
     expect(state.run?.usage?.calls).toBe(4);
     expect(state.tickets).toHaveLength(0);
     expect(state.decisions).toHaveLength(0);
-    expect(state.history[0].event).toContain("Gemini · project_context");
+    expect(state.history[0].event).toContain("Analysis by Gemini · project_context");
     const [first, second] = state.run!.drafts;
     await web("decide", {
       ...first,
@@ -512,7 +512,7 @@ it("verifies fixes from evidence without touching ticket status", async () => {
     expect(bodies[1]).toContain("file-01.ts");
     expect(bodies[1]).not.toContain("payment.ts");
     expect(state.tickets.map((t) => t.done)).toEqual([false, false]);
-    expect(state.history[0].event).toContain("Gemini fix check · compare_reports");
+    expect(state.history[0].event).toContain("Fix check by Gemini · compare_reports");
     await web("compare", { version: 5, demo: true });
     expect(
       ((await (await web("state")).json()) as View).verification,
@@ -667,7 +667,7 @@ it("keeps chat on the web and clears it with the report", async () => {
       question: "Apa risiko CK-101?",
       cites: ["CK-101"],
     });
-    expect(state.history[0].event).toBe("Question · Apa risiko CK-101?");
+    expect(state.history[0].event).toBe("Question to the agent · Apa risiko CK-101?");
     await web("import", { version: 2, report: before });
     state = (await (await web("state")).json()) as View;
     expect(state.chat).toEqual([]);

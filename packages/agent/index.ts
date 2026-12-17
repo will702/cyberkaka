@@ -22,6 +22,7 @@ export type Draft = {
   confidence?: Confidence;
 };
 export type Run = {
+  id?: string;
   mode: string;
   goal: string;
   trace: string[];
@@ -305,6 +306,7 @@ export async function analyze(
     truncated = !out.finished;
   }
   return {
+    id: crypto.randomUUID(),
     goal,
     mode: local ? "Local rules" : "Gemini",
     trace: s.trace,
