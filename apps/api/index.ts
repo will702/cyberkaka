@@ -64,7 +64,7 @@ const prior = (d: State): Prior[] => [
     }),
   ),
 ];
-const scope = "ck_session";
+const scope = "xenon_session";
 app.use(
   "/api/*",
   bodyLimit({

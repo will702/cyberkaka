@@ -113,18 +113,18 @@ it("keeps baseline IDs in a follow-up and still demands evidence for citations",
   expect(new Set(next.map((f) => f.id)).size).toBe(next.length);
   for (const f of next)
     expect(findings.find((b) => b.id === f.id)?.key ?? f.key).toBe(f.key);
-  expect(diff.added.map((f) => f.id)).toEqual(["CK-107"]);
+  expect(diff.added.map((f) => f.id)).toEqual(["XE-107"]);
   try {
     const answer = (cites: string[]) => ({ name: "answer", args: { text: "x", cites } });
     const bodies = gemini([
-      [{ name: "inventory" }, answer(["CK-103"])],
-      [answer(["CK-107"])],
-      [{ name: "compare_reports" }, answer(["CK-107"])],
+      [{ name: "inventory" }, answer(["XE-103"])],
+      [answer(["XE-107"])],
+      [{ name: "compare_reports" }, answer(["XE-107"])],
     ]);
     const reply = await ask("?", [], findings, { GEMINI_API_KEY: "fake" }, { after: next });
-    expect(bodies.at(-1)).toContain("call evidence for CK-103");
-    expect(bodies.at(-1)).toContain("call compare_reports for CK-107");
-    expect(reply.cites).toEqual(["CK-107"]);
+    expect(bodies.at(-1)).toContain("call evidence for XE-103");
+    expect(bodies.at(-1)).toContain("call compare_reports for XE-107");
+    expect(reply.cites).toEqual(["XE-107"]);
   } finally {
     vi.unstubAllGlobals();
   }
@@ -132,7 +132,7 @@ it("keeps baseline IDs in a follow-up and still demands evidence for citations",
 it("reports a rejected decision to the agent once", async () => {
   const web = harness({ GEMINI_API_KEY: "fake" }).browser();
   await web("session", {});
-  const ids = ["CK-101", "CK-102", "CK-103"];
+  const ids = ["XE-101", "XE-102", "XE-103"];
   try {
     gemini([
       [{ name: "inventory" }, { name: "evidence", args: { ids } }],
@@ -151,7 +151,7 @@ it("reports a rejected decision to the agent once", async () => {
 });
 it("masks awkward paths and restores aliases in one pass", async () => {
   const finding = (path: string, i: number) => ({
-    id: "CK-" + i, key: path, rule: "R", tool: "T", title: "t", path, level: "error", refs: [], conflict: false,
+    id: "XE-" + i, key: path, rule: "R", tool: "T", title: "t", path, level: "error", refs: [], conflict: false,
   });
   const names = aliases(["src/file-02.ts", "lib/x.ts", "a/index.ts", "b/index.ts", "Dockerfile"].map(finding));
   for (const path of [

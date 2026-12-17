@@ -229,8 +229,8 @@ function Privacy({ state, finding }: { state: View; finding: Finding }) {
 
 const sample = [
   "Report imported, 6 findings",
-  "CK-101 approved as TK-1, owner Backend",
-  "CK-103 declined, owner Data",
+  "XE-101 approved as TK-1, owner Backend",
+  "XE-103 declined, owner Data",
   "TK-1 confirmed fixed",
 ];
 async function build(events: string[]) {

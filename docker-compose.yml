@@ -1,10 +1,10 @@
 # Jalankan: docker compose up -d --build
 # Dengan HTTPS (domain sudah mengarah ke server):
-#   DOMAIN=cyberkaka.contoh.id docker compose --profile https up -d --build
+#   DOMAIN=xenon.contoh.id docker compose --profile https up -d --build
 services:
-  cyberkaka:
+  xenon:
     build: .
-    image: cyberkaka:latest
+    image: xenon:latest
     restart: unless-stopped
     ports:
       - "${BIND:-127.0.0.1}:${PORT:-8787}:8787"
@@ -16,14 +16,14 @@ services:
       RATE_LIMIT: ${RATE_LIMIT:-30}
       RATE_PERIOD: ${RATE_PERIOD:-60}
     volumes:
-      - cyberkaka-data:/data
+      - xenon-data:/data
 
   caddy:
     image: caddy:2
     profiles: [https]
     restart: unless-stopped
     depends_on:
-      cyberkaka:
+      xenon:
         condition: service_healthy
     ports:
       - "80:80"
@@ -35,5 +35,5 @@ services:
       - caddy-data:/data
 
 volumes:
-  cyberkaka-data:
+  xenon-data:
   caddy-data:

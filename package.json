@@ -1,13 +1,13 @@
 {
-  "name": "cyberkaka",
+  "name": "xenon",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=24"
   },
   "bin": {
-    "cyberkaka": "apps/cli/main.ts",
-    "cyberkaka-mcp": "apps/mcp/main.ts"
+    "xenon": "apps/cli/main.ts",
+    "xenon-mcp": "apps/mcp/main.ts"
   },
   "scripts": {
     "build": "tsc --noEmit && vite build apps/web --outDir ../../dist --emptyOutDir --assetsInlineLimit 0",

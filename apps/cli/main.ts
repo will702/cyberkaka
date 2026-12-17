@@ -20,13 +20,13 @@ const positional = (...flags: string[]) =>
 async function main() {
   if (cmd === "login") {
     const { project } = await client().state();
-    if (process.env.CYBERKAKA_KEY) {
+    if (process.env.XENON_KEY) {
       const temp = config + "." + crypto.randomUUID();
       writeFileSync(
         temp,
         JSON.stringify({
-          key: process.env.CYBERKAKA_KEY,
-          url: process.env.CYBERKAKA_URL ?? "http://127.0.0.1:8787",
+          key: process.env.XENON_KEY,
+          url: process.env.XENON_URL ?? "http://127.0.0.1:8787",
         }),
         { mode: 0o600, flag: "wx" },
       );
@@ -93,7 +93,7 @@ async function main() {
   if (cmd === "findings" || cmd === "tickets")
     return (await client().state())[cmd];
   throw Error(
-    "cyberkaka login | import file | analyze [goal] [--max n] | verify | scan [--target dir] [--import|--follow-up] [semgrep|trivy|npm-audit…] | findings | tickets | compare before after",
+    "xenon login | import file | analyze [goal] [--max n] | verify | scan [--target dir] [--import|--follow-up] [semgrep|trivy|npm-audit…] | findings | tickets | compare before after",
   );
 }
 main()

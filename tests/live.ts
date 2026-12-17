@@ -1,6 +1,6 @@
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
-const url = process.env.CYBERKAKA_URL ?? "http://127.0.0.1:8787";
+const url = process.env.XENON_URL ?? "http://127.0.0.1:8787";
 const browser = await chromium.launch();
 try {
   const page = await browser.newPage();

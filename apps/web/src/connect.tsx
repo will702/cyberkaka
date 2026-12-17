@@ -39,8 +39,8 @@ export function Connect({
       </section>
       <section className="pair">
         <Code title="Command line">
-          {`export CYBERKAKA_URL=${location.origin}
-read -rs CYBERKAKA_KEY && export CYBERKAKA_KEY
+          {`export XENON_URL=${location.origin}
+read -rs XENON_KEY && export XENON_KEY
 node apps/cli/main.ts login
 node apps/cli/main.ts scan --import
 node apps/cli/main.ts analyze`}
@@ -49,7 +49,7 @@ node apps/cli/main.ts analyze`}
           {JSON.stringify(
             {
               mcpServers: {
-                cyberkaka: {
+                xenon: {
                   command: "node",
                   args: ["/absolute/path/apps/mcp/main.ts"],
                 },

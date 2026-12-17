@@ -2,12 +2,12 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { View } from "./state.ts";
-export const config = join(homedir(), ".cyberkaka.json");
+export const config = join(homedir(), ".xenon.json");
 export function client() {
-  const { url, key } = process.env.CYBERKAKA_KEY
+  const { url, key } = process.env.XENON_KEY
     ? {
-        key: process.env.CYBERKAKA_KEY,
-        url: process.env.CYBERKAKA_URL ?? "http://127.0.0.1:8787",
+        key: process.env.XENON_KEY,
+        url: process.env.XENON_URL ?? "http://127.0.0.1:8787",
       }
     : JSON.parse(readFileSync(config, "utf8"));
   const base = new URL(url);

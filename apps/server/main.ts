@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Server Node.js untuk CyberKaka: API Hono yang sama dengan Worker,
+// Server Node.js untuk Xenon: API Hono yang sama dengan Worker,
 // ditambah berkas statis dari dist/. Dipakai oleh Dockerfile.
 import { serve, type HttpBindings } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
@@ -16,7 +16,7 @@ const dist = resolve(process.env.STATIC_DIR ?? "dist");
 const trustProxy = process.env.TRUST_PROXY === "1";
 
 mkdirSync(data, { recursive: true });
-const { db, d1 } = sqlite(join(data, "cyberkaka.db"));
+const { db, d1 } = sqlite(join(data, "xenon.db"));
 const applied = migrate(db, resolve("migrations"));
 if (applied.length) console.log("migrasi:", applied.join(", "));
 
@@ -95,7 +95,7 @@ const timer = setInterval(purgeNow, 60 * 60 * 1000);
 
 const server = serve({ fetch: root.fetch, port, hostname: host }, (info) =>
   console.log(
-    `CyberKaka di http://${host}:${info.port} · data ${data} · Gemini ${env.GEMINI_API_KEY ? "aktif" : "mati (mode aturan)"}`,
+    `Xenon di http://${host}:${info.port} · data ${data} · Gemini ${env.GEMINI_API_KEY ? "aktif" : "mati (mode aturan)"}`,
   ),
 );
 for (const signal of ["SIGINT", "SIGTERM"])

@@ -89,7 +89,7 @@ export async function parse(input: unknown) {
       const level = r.level ?? "unknown",
         title = clean(r.message.text);
       const f = groups.get(key) ?? {
-        id: "CK-" + (101 + groups.size),
+        id: "XE-" + (101 + groups.size),
         key,
         tool: clean(tool),
         rule: clean(r.ruleId),
@@ -115,7 +115,7 @@ export async function parse(input: unknown) {
 export function align(before: Finding[], after: Finding[]): Finding[] {
   const known = new Map(before.map((f) => [f.key, f.id]));
   let next = Math.max(100, ...before.map((f) => Number(f.id.slice(3))));
-  return after.map((f) => ({ ...f, id: known.get(f.key) ?? "CK-" + ++next }));
+  return after.map((f) => ({ ...f, id: known.get(f.key) ?? "XE-" + ++next }));
 }
 export function compare(before: Finding[], after: Finding[]) {
   const old = new Set(before.map((f) => f.key)),

@@ -96,7 +96,7 @@ const proposal = (id: string, extra: object = {}) => ({
   confidence: "high",
   ...extra,
 });
-const ids = ["CK-101", "CK-102", "CK-103", "CK-104", "CK-105", "CK-106"];
+const ids = ["XE-101", "XE-102", "XE-103", "XE-104", "XE-105", "XE-106"];
 const filler = (n: number): Call[][] =>
   Array.from({ length: n }, () => [{ name: "inventory" }]);
 it("discloses only requested sanitized evidence and never decides", async () => {
@@ -132,7 +132,7 @@ it("discloses only requested sanitized evidence and never decides", async () => 
     expect(run.mode).toBe("Gemini");
     expect(run.drafts).toHaveLength(3);
     expect(run.drafts[0]).toMatchObject({
-      id: "CK-101",
+      id: "XE-101",
       owner: "Backend",
       category: "A09",
       cwe: "CWE-532",
@@ -150,26 +150,26 @@ it("discloses only requested sanitized evidence and never decides", async () => 
 it("feeds refusals back to the model and fails when nothing is proposed", async () => {
   const findings = await parse(before);
   const { refusals } = gemini([
-    [{ name: "propose", args: { items: [proposal("CK-101")] } }],
+    [{ name: "propose", args: { items: [proposal("XE-101")] } }],
     [{ name: "inventory" }],
-    [{ name: "propose", args: { items: [proposal("CK-101")] } }],
+    [{ name: "propose", args: { items: [proposal("XE-101")] } }],
     [{ name: "finish", args: { summary: "x" } }],
-    [{ name: "evidence", args: { ids: ["CK-101", "CK-101"] } }],
+    [{ name: "evidence", args: { ids: ["XE-101", "XE-101"] } }],
     [
-      { name: "evidence", args: { ids: ["CK-101"] } },
+      { name: "evidence", args: { ids: ["XE-101"] } },
       {
         name: "propose",
-        args: { items: [proposal("CK-101", { cwe: "CWE-9999" })] },
+        args: { items: [proposal("XE-101", { cwe: "CWE-9999" })] },
       },
     ],
     [
       {
         name: "propose",
-        args: { items: [proposal("CK-101"), proposal("CK-101")] },
+        args: { items: [proposal("XE-101"), proposal("XE-101")] },
       },
     ],
-    [{ name: "evidence", args: { ids: ["CK-999"] } }],
-    [{ name: "defer", args: { ids: ["CK-102"], reason: "x" } }],
+    [{ name: "evidence", args: { ids: ["XE-999"] } }],
+    [{ name: "defer", args: { ids: ["XE-102"], reason: "x" } }],
     ...filler(4),
   ]);
   try {
@@ -178,13 +178,13 @@ it("feeds refusals back to the model and fails when nothing is proposed", async 
     ).rejects.toThrow("incomplete");
     expect(refusals()).toEqual([
       '"error":"inventory required"',
-      '"error":"unverified: call evidence for CK-101"',
+      '"error":"unverified: call evidence for XE-101"',
       '"error":"nothing proposed or deferred"',
       '"error":"duplicate"',
       '"error":"unknown cwe CWE-9999: use a listed ID or omit it"',
       '"error":"duplicate"',
-      '"error":"unknown CK-999"',
-      '"error":"unverified: call evidence for CK-102"',
+      '"error":"unknown XE-999"',
+      '"error":"unverified: call evidence for XE-102"',
     ]);
   } finally {
     vi.unstubAllGlobals();
@@ -196,8 +196,8 @@ it("retries one transient failure and keeps partial results at the turn cap", as
   const key = { GEMINI_API_KEY: "fake" };
   let g = gemini(
     [
-      [{ name: "inventory" }, { name: "evidence", args: { ids: ["CK-101"] } }],
-      [{ name: "propose", args: { items: [proposal("CK-101")] } }],
+      [{ name: "inventory" }, { name: "evidence", args: { ids: ["XE-101"] } }],
+      [{ name: "propose", args: { items: [proposal("XE-101")] } }],
       ...filler(10),
     ],
     unavailable(),
@@ -358,7 +358,7 @@ it("rejects oversized input and untrusted IDs without writing changes", async ()
     (
       await web("decide", {
         version: 0,
-        id: "CK-999",
+        id: "XE-999",
         owner: "Admin",
         action: "x",
         check: "x",
@@ -374,18 +374,18 @@ it("refuses verdicts outside their comparison section or without evidence", asyn
   const findings = await parse(before),
     followUp = await parse(after),
     added = followUp.find((f) => f.rule === "LOG-07")!;
-  expect(added.id).toBe("CK-105");
+  expect(added.id).toBe("XE-105");
   const verdict = (id: string, v: string) => ({ id, verdict: v, note: "n" });
   const { refusals } = gemini([
     [
       { name: "compare_reports" },
       { name: "inventory" },
-      { name: "evidence", args: { ids: ["CK-101"] } },
+      { name: "evidence", args: { ids: ["XE-101"] } },
     ],
     [
       {
         name: "verify",
-        args: { items: [verdict("CK-103", "likely_fixed")] },
+        args: { items: [verdict("XE-103", "likely_fixed")] },
       },
     ],
     [
@@ -397,7 +397,7 @@ it("refuses verdicts outside their comparison section or without evidence", asyn
     [
       {
         name: "verify",
-        args: { items: [verdict("CK-102", "needs_rescan")] },
+        args: { items: [verdict("XE-102", "needs_rescan")] },
       },
     ],
     [
@@ -405,7 +405,7 @@ it("refuses verdicts outside their comparison section or without evidence", asyn
         name: "verify",
         args: {
           items: [
-            verdict("CK-101", "needs_rescan"),
+            verdict("XE-101", "needs_rescan"),
             verdict(added.id, "new_finding"),
           ],
           summary: "Satu temuan baru",
@@ -421,7 +421,7 @@ it("refuses verdicts outside their comparison section or without evidence", asyn
     expect(refusals()).toEqual([
       '"error":"duplicate or not in that comparison section"',
       '"error":"duplicate or not in that comparison section"',
-      '"error":"unverified: call evidence for CK-102"',
+      '"error":"unverified: call evidence for XE-102"',
     ]);
     expect(result.items.map((i) => i.verdict)).toEqual([
       "needs_rescan",
@@ -482,7 +482,7 @@ it("verifies fixes from evidence without touching ticket status", async () => {
                 note: "Belum cukup bukti",
               })),
               {
-                id: "CK-107",
+                id: "XE-107",
                 verdict: "new_finding",
                 note: "Belum ada di dasar",
               },
@@ -502,7 +502,7 @@ it("verifies fixes from evidence without touching ticket status", async () => {
     });
     expect(verification!.items).toHaveLength(7);
     expect(verification!.items[0]).toMatchObject({
-      id: "CK-101",
+      id: "XE-101",
       verdict: "needs_rescan",
       ticket: "TK-1",
     });
@@ -573,27 +573,27 @@ it("answers only with checked citations and carries the conversation", async () 
   const previous = {
     id: "m1",
     question: "Apa temuan terparah?",
-    answer: "CK-101.",
-    cites: ["CK-101"],
+    answer: "XE-101.",
+    cites: ["XE-101"],
     created: "2026-12-17T00:00:00.000Z",
   };
   const { bodies, refusals } = gemini([
     [
       { name: "inventory" },
-      { name: "evidence", args: { ids: ["CK-101", "CK-102"] } },
+      { name: "evidence", args: { ids: ["XE-101", "XE-102"] } },
     ],
     [
       {
         name: "answer",
-        args: { text: "CK-102 perlu ditinjau.", cites: ["CK-103"] },
+        args: { text: "XE-102 perlu ditinjau.", cites: ["XE-103"] },
       },
     ],
     [
       {
         name: "answer",
         args: {
-          text: "CK-101 dan CK-102 perlu ditinjau.",
-          cites: ["CK-101", "CK-102"],
+          text: "XE-101 dan XE-102 perlu ditinjau.",
+          cites: ["XE-101", "XE-102"],
         },
       },
     ],
@@ -612,12 +612,12 @@ it("answers only with checked citations and carries the conversation", async () 
     expect(bodies.join()).not.toContain("payment.ts");
     expect(bodies.join()).toContain("never approve");
     expect(refusals()).toEqual([
-      '"error":"unverified: call evidence for CK-103"',
+      '"error":"unverified: call evidence for XE-103"',
     ]);
     expect(message).toMatchObject({
       question: "Mana yang berisiko?",
-      answer: "CK-101 dan CK-102 perlu ditinjau.",
-      cites: ["CK-101", "CK-102"],
+      answer: "XE-101 dan XE-102 perlu ditinjau.",
+      cites: ["XE-101", "XE-102"],
       usage: { calls: 3, input: 300, output: 60 },
     });
   } finally {
@@ -646,28 +646,28 @@ it("keeps chat on the web and clears it with the report", async () => {
     (await web("ask", { version: 1, question: "x".repeat(501) })).status,
   ).toBe(400);
   gemini([
-    [{ name: "inventory" }, { name: "evidence", args: { ids: ["CK-101"] } }],
+    [{ name: "inventory" }, { name: "evidence", args: { ids: ["XE-101"] } }],
     [
       {
         name: "answer",
         args: {
-          text: "CK-101 mengekspos data pelanggan.",
-          cites: ["CK-101"],
+          text: "XE-101 mengekspos data pelanggan.",
+          cites: ["XE-101"],
         },
       },
     ],
   ]);
   try {
     expect(
-      (await web("ask", { version: 1, question: "Apa risiko CK-101?" })).status,
+      (await web("ask", { version: 1, question: "Apa risiko XE-101?" })).status,
     ).toBe(200);
     let state = (await (await web("state")).json()) as View;
     expect(state.chat).toHaveLength(1);
     expect(state.chat![0]).toMatchObject({
-      question: "Apa risiko CK-101?",
-      cites: ["CK-101"],
+      question: "Apa risiko XE-101?",
+      cites: ["XE-101"],
     });
-    expect(state.history[0].event).toBe("Question to the agent · Apa risiko CK-101?");
+    expect(state.history[0].event).toBe("Question to the agent · Apa risiko XE-101?");
     await web("import", { version: 2, report: before });
     state = (await (await web("state")).json()) as View;
     expect(state.chat).toEqual([]);

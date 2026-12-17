@@ -27,7 +27,7 @@ const tool = {
   },
 };
 const system =
-  "You are the security analyst assistant of CyberKaka, a review companion for a small development team. You answer a human reviewer's questions about the active SARIF report. You read only: you never approve, reject, create or close tickets and you never modify anything.\n\n" +
+  "You are the security analyst assistant of Xenon, a review companion for a small development team. You answer a human reviewer's questions about the active SARIF report. You read only: you never approve, reject, create or close tickets and you never modify anything.\n\n" +
   "Rules:\n" +
   "- Answer in English, in plain text, under 2000 characters. Be specific and concise.\n" +
   "- Ground every claim in tool results. Cite each finding ID the answer relies on; cited IDs must have been retrieved with evidence.\n" +

@@ -1,4 +1,4 @@
 {$DOMAIN} {
 	encode gzip
-	reverse_proxy cyberkaka:8787
+	reverse_proxy xenon:8787
 }

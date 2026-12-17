@@ -1,8 +1,6 @@
-<!-- Setelah logo/banner jadi, simpan di docs/branding/ lalu aktifkan baris ini:
-<p align="center"><img src="docs/branding/banner.png" alt="CyberKaka" width="100%"></p>
--->
+<p align="center"><img src="docs/branding/screenshots/landing.png" alt="Xenon" width="100%"></p>
 
-<h1 align="center">CyberKaka</h1>
+<h1 align="center">Xenon</h1>
 
 <p align="center">
   <b>Pendamping tinjauan keamanan rilis untuk tim pengembang kecil.</b><br>
@@ -106,7 +104,7 @@ Antarmuka web berbahasa Inggris.
 
 ## Server sendiri dengan Docker
 
-Selain Cloudflare, CyberKaka bisa jalan sebagai server Node.js biasa di VPS. `apps/server/main.ts` memakai API yang sama dengan Worker. Penggantinya: D1 menjadi SQLite (`node:sqlite`), R2 menjadi folder berkas, dan rate limit disimpan di memori. Semua data ada di volume `/data`.
+Selain Cloudflare, Xenon bisa jalan sebagai server Node.js biasa di VPS. `apps/server/main.ts` memakai API yang sama dengan Worker. Penggantinya: D1 menjadi SQLite (`node:sqlite`), R2 menjadi folder berkas, dan rate limit disimpan di memori. Semua data ada di volume `/data`.
 
 ```sh
 cp .env.example .env    # isi GEMINI_API_KEY bila ingin mode AI
@@ -116,7 +114,7 @@ docker compose up -d --build
 Buka http://127.0.0.1:8787. Port hanya terbuka di localhost. Untuk HTTPS dengan sertifikat otomatis, arahkan DNS domain ke server, buka port 80 dan 443, lalu jalankan profil Caddy.
 
 ```sh
-DOMAIN=cyberkaka.contoh.id docker compose --profile https up -d --build
+DOMAIN=xenon.contoh.id docker compose --profile https up -d --build
 ```
 
 | Variabel | Bawaan | Fungsi |
@@ -127,7 +125,7 @@ DOMAIN=cyberkaka.contoh.id docker compose --profile https up -d --build
 | `RATE_LIMIT`, `RATE_PERIOD` | `30`, `60` | Batas POST per IP per periode (detik) |
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | kosong | Mode agen Gemini |
 
-Migrasi di `migrations/` diterapkan otomatis saat server mulai. Ruang kedaluwarsa dibersihkan setiap jam. Di Cloudflare, pembersihan berjalan lewat Cron Trigger harian. `GET /api/health` dipakai untuk healthcheck. Tanpa Docker, jalankan `npm run build` lalu `npm start` (Node.js 24). Cadangkan volume dengan `docker compose cp cyberkaka:/data ./cadangan`. Bila Docker Hub membatasi unduhan, ganti base image lewat `--build-arg NODE_IMAGE=<mirror>/node:24-slim`.
+Migrasi di `migrations/` diterapkan otomatis saat server mulai. Ruang kedaluwarsa dibersihkan setiap jam. Di Cloudflare, pembersihan berjalan lewat Cron Trigger harian. `GET /api/health` dipakai untuk healthcheck. Tanpa Docker, jalankan `npm run build` lalu `npm start` (Node.js 24). Cadangkan volume dengan `docker compose cp xenon:/data ./cadangan`. Bila Docker Hub membatasi unduhan, ganti base image lewat `--build-arg NODE_IMAGE=<mirror>/node:24-slim`.
 
 ## Mesin analisis
 
@@ -158,11 +156,11 @@ Satu ruang demo menyimpan satu laporan aktif dan satu pembanding. R2 menyimpan s
 Di menu **CLI & MCP**, buat kunci. Rotasi membatalkan kunci sebelumnya. Simpan melalui variabel lingkungan tanpa mencatat kunci di riwayat perintah.
 
 ```sh
-export CYBERKAKA_URL=http://127.0.0.1:8787
-printf 'Kunci: '; stty -echo; read -r CYBERKAKA_KEY; stty echo; echo
-export CYBERKAKA_KEY
+export XENON_URL=http://127.0.0.1:8787
+printf 'Kunci: '; stty -echo; read -r XENON_KEY; stty echo; echo
+export XENON_KEY
 node apps/cli/main.ts login
-unset CYBERKAKA_KEY
+unset XENON_KEY
 node apps/cli/main.ts import fixtures/before.json
 node apps/cli/main.ts analyze "utamakan data pelanggan" --max 5
 node apps/cli/main.ts findings
@@ -171,15 +169,15 @@ node apps/cli/main.ts compare fixtures/before.json fixtures/after.json
 node apps/cli/main.ts scan --target . --import
 ```
 
-Login menyimpan konfigurasi di ~/.cyberkaka.json dengan izin 0600. Perbandingan dua berkas berjalan lokal. Impor melalui CLI menggantikan laporan aktif seperti impor web. `analyze` menerima tujuan bebas dan `--max n` untuk batas usulan. `verify` menjalankan penilaian perbaikan setelah laporan lanjutan dimuat. `scan` menjalankan pemindai lokal yang terpasang (semgrep, trivy, npm audit), mengubah keluarannya menjadi SARIF CyberKaka dengan maksimal 200 entri, menyimpan `scan-<waktu>.sarif` dan, dengan `--import` atau `--follow-up`, mengunggahnya sebagai laporan aktif atau pembanding. Pemindai dipanggil tanpa shell dengan batas 180 detik; Semgrep memakai `--metrics=off`. Konverter mengikuti format SARIF Semgrep dan Trivy yang terdokumentasi, jadi cocokkan dengan keluaran versi Anda. Untuk nama perintah singkat, jalankan `npm link` dari akar proyek.
+Login menyimpan konfigurasi di ~/.xenon.json dengan izin 0600. Perbandingan dua berkas berjalan lokal. Impor melalui CLI menggantikan laporan aktif seperti impor web. `analyze` menerima tujuan bebas dan `--max n` untuk batas usulan. `verify` menjalankan penilaian perbaikan setelah laporan lanjutan dimuat. `scan` menjalankan pemindai lokal yang terpasang (semgrep, trivy, npm audit), mengubah keluarannya menjadi SARIF Xenon dengan maksimal 200 entri, menyimpan `scan-<waktu>.sarif` dan, dengan `--import` atau `--follow-up`, mengunggahnya sebagai laporan aktif atau pembanding. Pemindai dipanggil tanpa shell dengan batas 180 detik; Semgrep memakai `--metrics=off`. Konverter mengikuti format SARIF Semgrep dan Trivy yang terdokumentasi, jadi cocokkan dengan keluaran versi Anda. Untuk nama perintah singkat, jalankan `npm link` dari akar proyek.
 
 Tambahkan server stdio ke klien MCP dengan jalur absolut instalasi Anda.
 
 ```json
-{"mcpServers":{"cyberkaka":{"command":"node","args":["/absolute/path/cyberkaka/apps/mcp/main.ts"]}}}
+{"mcpServers":{"xenon":{"command":"node","args":["/absolute/path/xenon/apps/mcp/main.ts"]}}}
 ```
 
-Alat baca meliputi list_projects, list_findings, get_finding_evidence, get_proposals, get_decisions, summarize_security_status dan compare_reports. draft_remediation_plan menjalankan analisis dengan tujuan dan batas usulan opsional, verify_fixes menjalankan penilaian perbaikan, dan import_report mengunggah berkas SARIF lokal sebagai laporan aktif atau pembanding. Sumber daya `cyberkaka://report/findings`, `proposals` dan `decisions` serta prompt `triage_release` tersedia untuk klien. Klien tidak bisa memberi persetujuan; tanya agen hanya ada di web. Perlakukan teks laporan sebagai data yang tidak dipercaya.
+Alat baca meliputi list_projects, list_findings, get_finding_evidence, get_proposals, get_decisions, summarize_security_status dan compare_reports. draft_remediation_plan menjalankan analisis dengan tujuan dan batas usulan opsional, verify_fixes menjalankan penilaian perbaikan, dan import_report mengunggah berkas SARIF lokal sebagai laporan aktif atau pembanding. Sumber daya `xenon://report/findings`, `proposals` dan `decisions` serta prompt `triage_release` tersedia untuk klien. Klien tidak bisa memberi persetujuan; tanya agen hanya ada di web. Perlakukan teks laporan sebagai data yang tidak dipercaya.
 
 ## Pengujian dan penerapan
 
@@ -194,7 +192,7 @@ npm run e2e
 wrangler deploy --dry-run
 ```
 
-Untuk penerapan terpisah, buat D1 dengan `wrangler d1 create cyberkaka`, ganti nilai local-only di wrangler.jsonc dengan ID hasilnya, dan buat bucket privat melalui `wrangler r2 bucket create cyberkaka-reports`. Terapkan `wrangler d1 migrations apply DB --remote`, jalankan `npm run build` dan `wrangler deploy`. Atur rahasia menggunakan `wrangler secret put GEMINI_API_KEY`. Pastikan konfigurasi nama sumber daya, kuota, kunci dan izin sesuai akun. Periksa sesi baru, mode Gemini, alur persetujuan dan perbandingan pada URL publik sebelum menyerahkan.
+Untuk penerapan terpisah, buat D1 dengan `wrangler d1 create xenon`, ganti `database_id` di wrangler.jsonc dengan ID hasilnya, dan buat bucket privat melalui `wrangler r2 bucket create xenon-reports`. Terapkan `wrangler d1 migrations apply DB --remote`, jalankan `npm run build` dan `wrangler deploy`. Atur rahasia menggunakan `wrangler secret put GEMINI_API_KEY`. Pastikan konfigurasi nama sumber daya, kuota, kunci dan izin sesuai akun. Periksa sesi baru, mode Gemini, alur persetujuan dan perbandingan pada URL publik sebelum menyerahkan.
 
 ## Teknologi dan atribusi
 

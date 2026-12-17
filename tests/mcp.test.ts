@@ -48,8 +48,8 @@ it("drives triage over MCP but cannot approve", async () => {
         args: ["apps/mcp/main.ts"],
         env: {
           ...getDefaultEnvironment(),
-          CYBERKAKA_URL: "http://127.0.0.1:" + port,
-          CYBERKAKA_KEY: key,
+          XENON_URL: "http://127.0.0.1:" + port,
+          XENON_KEY: key,
         },
       }),
     );

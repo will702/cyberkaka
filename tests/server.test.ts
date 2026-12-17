@@ -32,7 +32,7 @@ it("reports health and purges only expired spaces with their reports", async () 
   expect(statuses.sort()).toEqual([200, 401]);
 });
 it("stores objects in a folder and refuses keys outside it", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "ck-"));
+  const dir = mkdtempSync(join(tmpdir(), "xenon-"));
   try {
     const bucket = folder(dir);
     await bucket.put("a/1", "x");

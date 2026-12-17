@@ -7,7 +7,7 @@ import { z } from "zod";
 import { client } from "../../packages/shared/client.ts";
 import { compare, levels, parse } from "../../packages/reports/index.ts";
 import type { View } from "../../packages/shared/state.ts";
-const server = new McpServer({ name: "cyberkaka", version: "1.1.0" });
+const server = new McpServer({ name: "xenon", version: "1.1.0" });
 const result = (data: unknown) => ({
   content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }],
 });
@@ -193,7 +193,7 @@ const resource = (
 ) =>
   server.registerResource(
     name,
-    "cyberkaka://report/" + name,
+    "xenon://report/" + name,
     { description, mimeType: "application/json" },
     async (uri) => ({
       contents: [
@@ -215,7 +215,7 @@ resource("decisions", "Human decisions, tickets and earlier rejections.", (s) =>
 server.registerPrompt(
   "triage_release",
   {
-    title: "Triage a release with CyberKaka",
+    title: "Triage a release with Xenon",
     description:
       "Guides an agent through status, proposal drafting and fix verification. Approval stays in the web dashboard.",
     argsSchema: { goal: z.string().max(300).optional() },
@@ -227,7 +227,7 @@ server.registerPrompt(
         content: {
           type: "text",
           text:
-            "Help me triage the current CyberKaka report.\n" +
+            "Help me triage the current Xenon report.\n" +
             "1. Call list_projects and summarize_security_status to see the active report and review progress.\n" +
             "2. If no analysis has run, call draft_remediation_plan" +
             (goal ? ' with goal "' + goal + '"' : "") +

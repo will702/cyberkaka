@@ -1,4 +1,4 @@
-# Materi teknis untuk presentasi CyberKaka
+# Materi teknis untuk presentasi Xenon
 
 Satu bagian untuk satu slide. Diagram ada di [README](../../README.md#arsitektur) (salin ke [mermaid.live](https://mermaid.live) untuk ekspor PNG/SVG).
 
@@ -21,7 +21,7 @@ Satu bagian untuk satu slide. Diagram ada di [README](../../README.md#arsitektur
 ```
 apps/web         Antarmuka React
 apps/api         API Hono (Worker)
-apps/cli         Perintah cyberkaka
+apps/cli         Perintah xenon
 apps/mcp         Server MCP
 packages/reports Parser SARIF, pengelompokan, perbandingan
 packages/agent   Alat agen dan loop Gemini

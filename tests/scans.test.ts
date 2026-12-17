@@ -16,7 +16,7 @@ const result = (ruleId: string, level: string, n = 1) =>
       },
     ],
   }));
-it("converts Semgrep, Trivy and npm audit output into CyberKaka SARIF", async () => {
+it("converts Semgrep, Trivy and npm audit output into Xenon SARIF", async () => {
   const semgrep = scanners.semgrep.convert(
     JSON.stringify({
       runs: [
