@@ -33,9 +33,16 @@ export function Review({
   );
   const status = (f: Finding) => {
     const d = decided(f.id);
-    if (d) return d.ticket ? "Approved, " + d.ticket : "Declined";
-    if (run?.drafts.some((v) => v.id === f.id)) return "Awaiting you";
-    if (run?.deferred?.some((v) => v.id === f.id)) return "Deferred";
+    if (d)
+      return (
+        <span className="level">
+          {d.ticket ? "Approved, " + d.ticket : "Declined"}
+        </span>
+      );
+    if (run?.drafts.some((v) => v.id === f.id))
+      return <span className="level level-wait">Awaiting you</span>;
+    if (run?.deferred?.some((v) => v.id === f.id))
+      return <span className="level">Deferred</span>;
     return plural(f.refs.length, "entry", "entries");
   };
   return (
