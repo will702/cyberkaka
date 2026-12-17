@@ -77,12 +77,12 @@ export async function complete(
   { signal, onRequest }: { signal?: AbortSignal; onRequest?: () => void } = {},
 ): Promise<Reply> {
   const adapter = adapters[e.provider];
-  if (e.provider === "compatible") checkBase(e.base ?? "");
+  if (e.provider === "compatible" && !e.local) checkBase(e.base ?? "");
   const { url, headers, body } = adapter.build(e, {
     ...request,
     messages: request.messages.map(outgoing(request.code ? redactCode : redact)),
   });
-  const send = e.provider === "compatible" ? (e.fetch ?? checkedFetch) : fetch;
+  const send = e.provider === "compatible" ? (e.fetch ?? (e.local ? fetch : checkedFetch)) : fetch;
   for (let attempt = 0; ; attempt++) {
     let error: ProviderError;
     try {

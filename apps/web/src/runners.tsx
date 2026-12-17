@@ -5,7 +5,14 @@ import { request } from "./lib.ts";
 import { Code } from "./parts.tsx";
 
 type Step = { n: number; action: string; plan: string; hash: string; status: string; gate: string; output: string | null };
+type Fix = {
+  id: string; finding: string; branch: string | null; target: string | null; model: string;
+  cause: string | null; summary: string | null; risk: string | null; reasons: string | null;
+  stopped: string | null; verdict: string | null;
+  states: { state: string; target: string; evidence: string }[];
+};
 type Info = {
+  fixes: Fix[];
   runners: { id: string; name: string; seen: number | null }[];
   jobs: { id: string; kind: string; repository: string; status: string; steps: Step[] }[];
 };
@@ -14,6 +21,11 @@ const open = ["queued", "running", "unknown"];
 const words: Record<string, string> = {
   queued: "Waiting", running: "Running", unknown: "Result unknown", done: "Done", failed: "Failed", cancelled: "Cancelled",
 };
+const reached: Record<string, string> = {
+  patched: "Patched", "test-verified": "Test-verified", proposed: "Pull request open", merged: "Merged",
+};
+/** GitHub addresses come from the runner. Anything else stays text. */
+const link = (s: string) => /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+(?=$| )/.exec(s)?.[0];
 const ago = (time: number | null) =>
   !time ? "never seen" : Date.now() - time < 60000 ? "online" : "last seen " + new Date(time).toLocaleString("en-GB");
 
@@ -122,6 +134,52 @@ export function Runners({ state }: { state: View }) {
             </div>
           </div>
         )),
+      )}
+      {info.fixes.length > 0 && (
+        <>
+          <h3>Fixes</h3>
+          <p>
+            Each state needs its own evidence. A merged fix is not deployed, and
+            no ticket closes by itself.
+          </p>
+          {info.fixes.map((f) => (
+            <details key={f.id} open={!!f.reasons && !f.verdict}>
+              <summary>
+                {f.finding} · {f.states.length ? reached[f.states.at(-1)!.state] : f.reasons ? "Proposed as false positive" + (f.verdict ? ", " + f.verdict : "") : "Stopped"}
+              </summary>
+              <p className="hint">Written by {f.model}. Treat it as a claim, not as proof.</p>
+              {f.reasons && <p>{f.reasons}</p>}
+              {f.cause && <p>Cause: {f.cause}</p>}
+              {f.summary && <p>Change: {f.summary}</p>}
+              {f.risk && <p>Remaining risk: {f.risk}</p>}
+              {f.stopped && <p>{f.stopped}</p>}
+              {f.states.length > 0 && (
+                <ul>
+                  {f.states.map((s) => (
+                    <li key={s.state}>
+                      {reached[s.state]} at <code>{s.target.slice(0, 10)}</code>{" "}
+                      {s.evidence.startsWith("[")
+                        ? (JSON.parse(s.evidence) as { check: string; ok: boolean }[]).map((p) => p.check + (p.ok ? " ✓" : "")).join(", ")
+                        : link(s.evidence)
+                          ? <a href={link(s.evidence)} rel="noreferrer">{s.evidence}</a>
+                          : s.evidence}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {f.reasons && !f.verdict && (
+                <div className="actions">
+                  <button type="button" className="button primary" disabled={busy} onClick={() => act(() => post("jobs/judge", { fix: f.id, accept: true }))}>
+                    Accept as false positive
+                  </button>
+                  <button type="button" className="button quiet" disabled={busy} onClick={() => act(() => post("jobs/judge", { fix: f.id, accept: false }))}>
+                    Decline
+                  </button>
+                </div>
+              )}
+            </details>
+          ))}
+        </>
       )}
       {past.length > 0 && (
         <details>

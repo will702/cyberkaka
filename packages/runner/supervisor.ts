@@ -4,6 +4,10 @@ import { verifyAuthenticationResponse } from "@simplewebauthn/server";
 import { approvalChallenge, approvalText, readApproval, type Approval } from "../jobs/approval.ts";
 import { sha256 } from "../shared/seal.ts";
 import type { Step } from "../jobs/index.ts";
+import { gateFor } from "../policy/index.ts";
+import type { Fix } from "../agent/fix.ts";
+import { github, type Hub, type Pull } from "./github.ts";
+import { pullText, type Record } from "./pull.ts";
 import { openRepo, remote, type Repo, type Token } from "./git.ts";
 import type { Project } from "./session.ts";
 /**
@@ -22,7 +26,7 @@ export type Identity = {
 export type Call = (step: string, body: object) => Promise<any>;
 export type Signed = { text: string; response: { id: string } };
 const none = "0".repeat(40);
-type Push = { remote: string; branch: string; commit: string; expected: string; from: string };
+export type Push = { remote: string; branch: string; commit: string; expected: string; from: string };
 class Unclear extends Error {}
 /** Files that a build service, an install or an editor may run without being asked. */
 const runs =
@@ -30,14 +34,15 @@ const runs =
 const most = 200;
 const fresh = "nothing, the branch is new";
 /** The whole push, in the words the person approves and the passkey signs. */
-async function pushPlan(repo: Repo, p: Push) {
+type Pr = { into: string; title: string; body: string; note: string };
+async function pushPlan(repo: Repo, p: Push, pr?: Pr) {
   const changes = await repo.changes(p.from, p.commit);
   if (changes.length > most) throw Error("That push changes more than " + most + " files, too many to review here.");
   const line = ([kind, path]: readonly [string, string]) =>
     "  " + kind + " " + (/^[\x21-\x7e ]+$/.test(path) ? path : JSON.stringify(path));
   const risky = changes.filter(([, path]) => runs.test(path));
   return [
-    "Push one branch",
+    pr ? "Push one branch and open a pull request" : "Push one branch",
     "Remote: " + p.remote,
     "Branch: " + p.branch,
     "Commit: " + p.commit,
@@ -47,6 +52,9 @@ async function pushPlan(repo: Repo, p: Push) {
     "",
     "Files changed: " + changes.length,
     ...changes.map(line),
+    ...(pr
+      ? ["", "Pull request into: " + pr.into, "Title: " + pr.title, pr.note, "Description SHA-256: " + (await sha256(pr.body))]
+      : []),
   ].join("\n");
 }
 /** Only the fields. `push` writes the plan again from its own copy and compares. */
@@ -86,12 +94,14 @@ export function supervisor(o: {
   me: Identity;
   call: Call;
   home: string;
-  projects: Record<string, Project>;
+  projects: { [name: string]: Project };
   token?: Token;
+  hub?: Hub;
   log?: (line: string) => void;
 }) {
   const { me, call, home } = o;
   const log = o.log ?? (() => {});
+  const hub = o.hub ?? github(o.token);
   const repoFor = async (p: Project): Promise<Repo> =>
     openRepo(join(home, "repos", (await sha256(p.source)).slice(0, 32)), p.source, { token: o.token });
   /** Only destinations the person configured here, whatever the server says. */
@@ -100,14 +110,62 @@ export function supervisor(o: {
     if (!found) throw Error("No project on this runner pushes to that remote.");
     return found;
   };
-  async function push(step: Step) {
+  const file = (commit: string) => join(home, "fixes", commit + ".json");
+  const recorded = (commit: string): Record | undefined =>
+    existsSync(file(commit)) ? JSON.parse(readFileSync(file(commit), "utf8")) : undefined;
+  /** The pull request for a commit, always written again from what this machine recorded. */
+  async function pullFor(p: Project, repo: Repo, plan: Push): Promise<Pr> {
+    const r = recorded(plan.commit);
+    if (!r) throw Error("This machine has no record of a fix at that commit.");
+    const text = pullText(r, await repo.changes(plan.from, plan.commit));
+    const note = r.result.state === "test-verified" ? "State: test-verified" : "State: patched, NOT VERIFIED";
+    return { ...text, into: p.into, note };
+  }
+  /** Push, then open the pull request if there is one. Both look first, so neither happens twice. */
+  async function land(plan: Push, repo: Repo, pr?: Pr) {
+    if (plan.expected !== plan.commit) {
+      let accepted: boolean;
+      try {
+        accepted = await repo.push(plan.remote, plan.branch, plan.commit, plan.expected === none ? undefined : plan.expected);
+      } catch {
+        // It may have landed, or still be landing. Only seeing it there settles it now.
+        const now = await repo.live(plan.remote, plan.branch).catch(() => undefined);
+        if (now !== plan.commit)
+          throw new Unclear("The push may or may not have happened. It is checked again later, not repeated.");
+        accepted = true;
+      }
+      if (!accepted) throw Error("The remote refused the push.");
+    }
+    if (!pr) return "Pushed " + plan.commit + " to " + plan.branch;
+    const there = async () => {
+      const found = await hub.find(plan.remote, plan.branch, pr.into);
+      return found?.state === "open" && found.head === plan.commit ? found : undefined;
+    };
+    try {
+      const pull = (await there()) ?? (await hub.open(plan.remote, { ...pr, branch: plan.branch }));
+      await proposed(plan, pull);
+      return "Opened " + pull.url;
+    } catch (e) {
+      if (/GitHub answered 4/.test((e as Error).message))
+        throw Error("The branch is pushed, but GitHub refused the pull request. " + (e as Error).message);
+      throw new Unclear("The pull request may or may not be open. It is checked again later.");
+    }
+  }
+  const proposed = async (plan: Push, pull: Pull) => {
+    const r = recorded(plan.commit);
+    if (r) await call("reached", { fix: r.fix, state: "proposed", commit: plan.commit, evidence: pull.url });
+  };
+  async function act(step: Step) {
     const plan = readPlan(step.plan),
       hash = await sha256(step.plan);
     // A dishonest page could show one plan and have the passkey sign another.
     if (!existsSync(join(home, "asked", hash))) throw Error("Nobody asked for that push on this machine.");
+    const project = known(plan.remote),
+      pr = step.action === "open-pr";
     if (plan.remote !== step.repository) throw Error("The plan names another repository.");
-    const repo = await repoFor(known(plan.remote));
-    if ((await pushPlan(repo, plan)) !== step.plan) throw Error("The plan does not match the commit.");
+    const repo = await repoFor(project);
+    const request = pr ? await pullFor(project, repo, plan) : undefined;
+    if ((await pushPlan(repo, plan, request)) !== step.plan) throw Error("The plan does not match the commit.");
     if ((await repo.branch(plan.branch)) !== plan.commit)
       throw Error("The branch on this machine is no longer the approved commit.");
     const base = (await repo.live(plan.remote, plan.branch)) ?? none;
@@ -116,7 +174,7 @@ export function supervisor(o: {
     const a =
       approval &&
       (await approved(me, approval, {
-        user: me.user, space: me.space, job: step.job, step: step.n, action: "push",
+        user: me.user, space: me.space, job: step.job, step: step.n, action: pr ? "open-pr" : "push",
         ...live, plan: hash,
       }).catch(() => undefined));
     if (base !== plan.expected) throw Error("The branch moved since this push was proposed.");
@@ -124,22 +182,28 @@ export function supervisor(o: {
     if (!(await call("authorize", { ...step, live })).ok) throw Error("The server withdrew the approval.");
     // On disk before acting, so a crash cannot use it again.
     mark(home, "used", await sha256(a.id));
-    let accepted: boolean;
-    try {
-      accepted = await repo.push(plan.remote, plan.branch, plan.commit, plan.expected === none ? undefined : plan.expected);
-    } catch {
-      // It may have landed, or still be landing. Only seeing it there settles it now.
-      const now = await repo.live(plan.remote, plan.branch).catch(() => undefined);
-      if (now !== plan.commit)
-        throw new Unclear("The push may or may not have happened. It is checked again later, not repeated.");
-      accepted = true;
-    }
-    if (!accepted) throw Error("The remote refused the push.");
-    return "Pushed " + plan.commit + " to " + plan.branch;
+    return land(plan, repo, request);
   }
   return {
-    /** Ask for a push. Nothing leaves this machine until someone approves it. */
-    async propose(name: string, branch: string) {
+    /** Keep what a fix run found, here in full and on the server without code or output. */
+    async record(name: string, finding: { title: string }, result: Fix) {
+      const { proofs, usage: _, attempts: _a, mode, model, finding: id, reproduced: _r, ...rest } = result;
+      const p = o.projects[name];
+      const { fix } = await call("fixed", {
+        ...rest, finding: id, model: mode + " " + (model ?? ""), repository: p.remote ?? name,
+        proofs: await Promise.all(proofs.map(async ({ detail, ...x }) => ({ ...x, hash: await sha256(detail) }))),
+      });
+      if (result.commit) {
+        mkdirSync(join(home, "fixes"), { recursive: true, mode: 0o700 });
+        writeFileSync(file(result.commit), JSON.stringify({ fix, project: name, title: finding.title, result } satisfies Record), { mode: 0o600 });
+      }
+      return fix as string;
+    },
+    /**
+     * Ask for a push, or for a pull request. Nothing leaves this machine until someone
+     * approves it, unless the project allows it for verified fixes that touch no build files.
+     */
+    async propose(name: string, branch: string, action: "push" | "open-pr" = "push") {
       const p = Object.hasOwn(o.projects, name) ? o.projects[name] : undefined;
       if (!p?.remote) throw Error("That project has no remote configured on this runner.");
       const to = remote(p.remote),
@@ -147,32 +211,68 @@ export function supervisor(o: {
         commit = await repo.branch(branch);
       if (!commit) throw Error("There is no branch " + branch + " on this runner.");
       const expected = (await repo.live(to, branch)) ?? none;
-      if (expected === commit) throw Error("That branch is pushed already.");
-      const from = expected === none ? await repo.shared(await repo.fetch(p.branch), commit) : expected;
-      const plan = await pushPlan(repo, { remote: to, branch, commit, expected, from });
-      const { job } = await call("propose", { action: "push", repository: to, base: expected, target: commit, plan });
+      if (expected === commit && action === "push") throw Error("That branch is pushed already.");
+      const from = expected === none || expected === commit ? await repo.shared(await repo.fetch(p.branch), commit) : expected;
+      const what = { remote: to, branch, commit, expected, from };
+      const pr = action === "open-pr" ? await pullFor(p, repo, what) : undefined;
+      if (pr) hub.parts(to);
+      const plan = await pushPlan(repo, what, pr);
+      const automatic =
+        p.automaticPr && !!pr && recorded(commit)!.result.state === "test-verified" &&
+        !(await repo.changes(from, commit)).some(([, path]) => runs.test(path));
+      if (gateFor(action, automatic) === "auto") {
+        try {
+          mark(home, "used", await sha256("auto " + plan));
+        } catch {
+          throw Error("This was tried before. Look at the remote, then ask for approval with automaticPr off.");
+        }
+        return { commit, plan, diff: await repo.diff(from, commit), body: pr?.body, done: await land(what, repo, pr) };
+      }
+      const { job } = await call("propose", { action, repository: to, base: expected, target: commit, plan });
       const asked = await sha256(plan);
       // Asking twice for the same push is fine.
       if (!existsSync(join(home, "asked", asked))) mark(home, "asked", asked);
-      return { job, commit, plan, diff: await repo.diff(from, commit) };
+      return { job, commit, plan, diff: await repo.diff(from, commit), body: pr?.body };
     },
     /** Read the live state of every push whose result was lost. Never push again. */
     async recover() {
       for (const s of (await call("unknown", {})).steps as (Step & { target: string })[]) {
         try {
-          if (s.action !== "push") continue;
+          if (s.action !== "push" && s.action !== "open-pr") continue;
           const plan = readPlan(s.plan);
-          const repo = await repoFor(known(plan.remote));
+          const project = known(plan.remote),
+            repo = await repoFor(project);
           const now = (await repo.live(plan.remote, plan.branch)) ?? none;
           if (now !== plan.commit && now !== plan.expected) {
             log("Someone moved " + plan.branch + ". Look at it before settling job " + s.job + ".");
             continue;
           }
-          const happened = now === plan.commit;
-          await call("settle", { job: s.job, n: s.n, happened, evidence: "The branch is at " + now });
+          let happened = now === plan.commit,
+            evidence = "The branch is at " + now;
+          if (happened && s.action === "open-pr") {
+            const pull = await hub.find(plan.remote, plan.branch, project.into);
+            happened = pull?.head === plan.commit;
+            evidence += happened ? ". " + pull!.url : ", but there is no pull request. Ask for it again.";
+            if (happened) await proposed(plan, pull!);
+          }
+          await call("settle", { job: s.job, n: s.n, happened, evidence });
           log((happened ? "Confirmed" : "Did not happen") + ": push of " + plan.branch);
         } catch (e) {
           log("Could not check job " + s.job + ": " + (e as Error).message);
+        }
+      }
+    },
+    /** Merging happens on GitHub. Notice it, and keep the commit it became. */
+    async watch() {
+      for (const f of (await call("open-fixes", {})).fixes as { id: string; repository: string; branch: string; target: string }[]) {
+        try {
+          const pull = await hub.find(f.repository, f.branch, known(f.repository).into);
+          if (!pull?.merged) continue;
+          const more = pull.head === f.target ? "" : ", with commits that Xenon did not check";
+          await call("reached", { fix: f.id, state: "merged", commit: pull.merged, evidence: pull.url + " was merged" + more });
+          log("Merged: " + pull.url);
+        } catch (e) {
+          log("Could not check a pull request: " + (e as Error).message);
         }
       }
     },
@@ -182,8 +282,8 @@ export function supervisor(o: {
       if (!step) return false;
       let result: { ok: boolean; output: string };
       try {
-        if (step.action !== "push") throw Error("This runner does not do that.");
-        result = { ok: true, output: await push(step) };
+        if (step.action !== "push" && step.action !== "open-pr") throw Error("This runner does not do that.");
+        result = { ok: true, output: await act(step) };
       } catch (e) {
         if (e instanceof Unclear) {
           // Saying nothing lets the lease run out, which marks the step unknown.

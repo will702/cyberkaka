@@ -22,7 +22,7 @@ const code = new Map([
 const fixing = [...code.keys()].filter((t) => t !== "git_commit");
 const rules: Record<Actor, ReadonlySet<string>> = {
   owner: new Set([...own, "register"]),
-  account: new Set([...own, "passkey", "open", "create", "remove", "save-key", "jobs", "cancel", "approve", "pair", "revoke"]),
+  account: new Set([...own, "passkey", "open", "create", "remove", "save-key", "jobs", "cancel", "approve", "pair", "revoke", "judge"]),
   client: new Set(work),
   "agent:triage": new Set([...read, "propose", "defer", "finish"]),
   "agent:verify": new Set([...read, "compare_reports", "verify"]),
@@ -30,7 +30,7 @@ const rules: Record<Actor, ReadonlySet<string>> = {
   "agent:code": new Set(code.keys()),
   "agent:fix": new Set([...fixing, "submit_fix", "false_positive"]),
   // It asks and reports. Approving is for people.
-  runner: new Set(["propose", "claim", "approval", "authorize", "finish", "unknown", "settle"]),
+  runner: new Set(["propose", "claim", "approval", "authorize", "finish", "unknown", "settle", "fixed", "reached", "open-fixes"]),
 };
 /** What a step of a job needs before it runs. `confirm` also asks to type the target's name. */
 export type Gate = "auto" | "approve" | "confirm";
@@ -59,6 +59,10 @@ export function gate(action: string): Gate {
 /** A code tool runs only if its kind of action needs nobody's approval. */
 export const codeTool = (name: string) =>
   allowed("agent:code", name) && gate(code.get(name)!) === "auto";
+/** What the owner of a repository may let its runner do without asking each time. */
+const optional = new Set(["push", "open-pr"]);
+export const gateFor = (action: string, automatic: boolean): Gate =>
+  automatic && optional.has(action) ? "auto" : gate(action);
 /** Automatic actions that leave a change behind. If a runner vanishes during one,
  * someone has to look before it runs again. */
 export const changing = ["edit", "commit"];

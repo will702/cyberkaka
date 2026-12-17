@@ -35,6 +35,8 @@ export type Engine = Connection & {
   key: string;
   /** Gemini 2.5 reasoning budget, from GEMINI_THINKING. */
   thinking?: number;
+  /** A model on this machine. Only the runner sets it, never the server. */
+  local?: boolean;
   /** Replaces the platform's fetch, for example to pin a checked address. */
   fetch?: Fetch;
 };

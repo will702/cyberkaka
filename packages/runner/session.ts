@@ -26,6 +26,10 @@ export const project = z.strictObject({
   test: z.array(z.string()).min(1).optional(),
   /** Let an MCP client, and so its model provider, see this code. */
   shareCode: z.boolean().default(false),
+  /** Open pull requests for test-verified fixes without asking each time. */
+  automaticPr: z.boolean().default(false),
+  /** The branch a pull request goes to. */
+  into: z.string().regex(/^[\w][\w./-]{0,200}$/).default("main"),
 });
 export type Project = z.infer<typeof project>;
 const path = { type: "string", description: "Relative to the root of the repository." };
@@ -70,10 +74,12 @@ const inputs = {
 const clip = (s: string, max = 60_000) =>
   s.length > max ? s.slice(0, max) + `\n[${s.length - max} characters left out]` : s;
 /** One piece of work on one branch. Every caller, person or model, gets the same tools. */
-export async function openSession(given: z.input<typeof project>, o: { home: string; branch: string; token?: Token; signal?: AbortSignal }) {
+export async function openSession(given: z.input<typeof project>, o: { home: string; branch: string; token?: Token; signal?: AbortSignal; fresh?: boolean }) {
   const p = project.parse(given);
   const repo = await openRepo(join(o.home, "repos", (await sha256(p.source)).slice(0, 32)), p.source, { token: o.token });
-  const start = (await repo.branch(o.branch)) ?? (await repo.fetch(p.branch));
+  const had = await repo.branch(o.branch);
+  if (had && o.fresh) throw Error("The branch " + o.branch + " already has a fix on this machine.");
+  const start = had ?? (await repo.fetch(p.branch));
   let work = await repo.work(start);
   const box = await openSandbox(p.image);
   const show = (r: Result) => ({
