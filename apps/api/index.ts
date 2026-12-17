@@ -3,13 +3,17 @@ import { bodyLimit } from "hono/body-limit";
 import { getCookie, setCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import before from "../../fixtures/before.json";
-import after from "../../fixtures/after.json";
+import before from "../../fixtures/before.json" with { type: "json" };
+import after from "../../fixtures/after.json" with { type: "json" };
 import { parse, compare } from "../../packages/reports/index.ts";
 import { analyze, type Settings } from "../../packages/agent/index.ts";
 import type { State, Decision } from "../../packages/shared/state.ts";
-type Env = Settings & { LIMIT: RateLimit; DB: D1Database; REPORTS: R2Bucket };
-const app = new Hono<{ Bindings: Env }>();
+export type Env = Settings & {
+  LIMIT: RateLimit;
+  DB: D1Database;
+  REPORTS: R2Bucket;
+};
+export const app = new Hono<{ Bindings: Env }>();
 const digest = async (s: string) =>
   Array.from(
     new Uint8Array(
@@ -47,6 +51,10 @@ app.use("/api/*", async (c, next) => {
       });
   }
   await next();
+});
+app.get("/api/health", async (c) => {
+  await c.env.DB.prepare("SELECT 1").first();
+  return c.json({ ok: true });
 });
 app.post("/api/session", async (c) => {
   const token = crypto.randomUUID(),
@@ -217,11 +225,41 @@ app.all("/api/:action", async (c) => {
   if (!update.meta.changes) throw stale();
   return c.json({ ok: true, key });
 });
-app.onError((e, c) =>
-  e instanceof HTTPException
-    ? c.json({ error: e.message }, e.status)
-    : e instanceof z.ZodError
-      ? c.json({ error: "Periksa kembali isian." }, 400)
-      : c.json({ error: "Layanan tidak tersedia." }, 500),
-);
-export default app;
+app.onError((e, c) => {
+  if (e instanceof HTTPException) return c.json({ error: e.message }, e.status);
+  if (e instanceof z.ZodError)
+    return c.json({ error: "Periksa kembali isian." }, 400);
+  console.error(c.req.method, new URL(c.req.url).pathname, e);
+  return c.json({ error: "Layanan tidak tersedia." }, 500);
+});
+/** Hapus ruang kedaluwarsa beserta riwayat dan salinan laporannya. */
+export async function purge(
+  env: Pick<Env, "DB" | "REPORTS">,
+  now = Date.now(),
+) {
+  const { results } = await env.DB.prepare(
+    "SELECT id FROM spaces WHERE expires<=?",
+  )
+    .bind(now)
+    .all<{ id: string }>();
+  for (const { id } of results) {
+    let cursor: string | undefined;
+    do {
+      const page = await env.REPORTS.list({ prefix: id + "/", cursor });
+      if (page.objects.length)
+        await env.REPORTS.delete(page.objects.map((o) => o.key));
+      cursor = page.truncated ? page.cursor : undefined;
+    } while (cursor);
+    await env.DB.prepare("DELETE FROM history WHERE space=?").bind(id).run();
+    await env.DB.prepare("DELETE FROM spaces WHERE id=? AND expires<=?")
+      .bind(id, now)
+      .run();
+  }
+  return results.length;
+}
+export default {
+  fetch: app.fetch,
+  async scheduled(_event, env, ctx) {
+    ctx.waitUntil(purge(env).then((n) => console.log("purge", n)));
+  },
+} satisfies ExportedHandler<Env>;

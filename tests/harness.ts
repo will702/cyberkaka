@@ -1,26 +1,23 @@
-import { DatabaseSync } from "node:sqlite";
-import { readFileSync } from "node:fs";
-import app from "../apps/api/index.ts";
+import { app } from "../apps/api/index.ts";
+import { migrate, sqlite } from "../apps/server/bindings.ts";
 export function harness() {
-  const db = new DatabaseSync(":memory:");
-  db.exec(readFileSync("migrations/0001.sql", "utf8"));
-  const DB = {
-    prepare(sql: string) {
-      const statement = db.prepare(sql);
-      return {
-        bind(...values: string[]) {
-          return {
-            run: () => ({ meta: statement.run(...values) }),
-            first: () => statement.get(...values),
-            all: () => ({ results: statement.all(...values) }),
-          };
-        },
-      };
-    },
-  };
-  const uploads = new Map();
+  const { db, d1: DB } = sqlite(":memory:");
+  migrate(db, "migrations");
+  const uploads = new Map<string, string>();
   const REPORTS = {
     put: (key: string, value: string) => uploads.set(key, value),
+    list: ({ prefix = "" } = {}) => ({
+      objects: [...uploads.keys()]
+        .filter((k) => k.startsWith(prefix))
+        .map((key) => ({ key })),
+      truncated: false,
+    }),
+    delete: (keys: string[]) => keys.forEach((k) => uploads.delete(k)),
+  } as unknown as R2Bucket;
+  const env = {
+    DB,
+    REPORTS,
+    LIMIT: { limit: async () => ({ success: true }) },
   };
   function browser() {
     let cookie = "";
@@ -35,12 +32,12 @@ export function harness() {
             ...(key ? { authorization: "Bearer " + key } : { cookie }),
           },
         },
-        { DB, REPORTS, LIMIT: { limit: async () => ({ success: true }) } },
+        env,
       );
       if (res.headers.has("set-cookie"))
         cookie = res.headers.get("set-cookie")!.split(";")[0];
       return res;
     };
   }
-  return { browser, uploads };
+  return { browser, uploads, db, env };
 }

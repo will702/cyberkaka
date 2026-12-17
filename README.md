@@ -22,6 +22,7 @@
   <a href="#fitur">Fitur</a> ·
   <a href="#arsitektur">Arsitektur</a> ·
   <a href="#menjalankan-demo">Demo</a> ·
+  <a href="#server-sendiri-dengan-docker">Docker</a> ·
   <a href="#cli-dan-mcp">CLI & MCP</a> ·
   <a href="#pengujian-dan-penerapan">Pengujian</a>
 </p>
@@ -99,6 +100,31 @@ Buka http://127.0.0.1:8787. Peramban menerima ruang PasarKita tersendiri melalui
 3. Edit tindakan dan kriteria. Setujui dua usulan dan tolak satu. Periksa dua tiket terbuka serta riwayatnya.
 4. Di **Perbandingan**, pilih contoh lanjutan. Dua temuan tidak muncul lagi, empat tetap terlihat dan satu baru muncul. Konfirmasi penyelesaian hanya setelah memeriksa ulang bukti.
 5. Impor contoh awal untuk memulai tinjauan berikutnya. Tiket lama tetap tersimpan. Gunakan tombol muat ulang setelah perubahan dari klien lain.
+
+## Server sendiri dengan Docker
+
+Selain Cloudflare, CyberKaka bisa jalan sebagai server Node.js biasa di VPS. `apps/server/main.ts` memakai API yang sama dengan Worker. Penggantinya: D1 menjadi SQLite (`node:sqlite`), R2 menjadi folder berkas, dan rate limit disimpan di memori. Semua data ada di volume `/data`.
+
+```sh
+cp .env.example .env    # isi GEMINI_API_KEY bila ingin mode AI
+docker compose up -d --build
+```
+
+Buka http://127.0.0.1:8787. Port hanya terbuka di localhost. Untuk HTTPS dengan sertifikat otomatis, arahkan DNS domain ke server, buka port 80 dan 443, lalu jalankan profil Caddy.
+
+```sh
+DOMAIN=cyberkaka.contoh.id docker compose --profile https up -d --build
+```
+
+| Variabel | Bawaan | Fungsi |
+|---|---|---|
+| `PORT`, `HOST` | `8787`, `0.0.0.0` di image | Alamat server |
+| `DATA_DIR` | `/data` di image | Basis data SQLite dan salinan laporan |
+| `TRUST_PROXY` | `1` di compose | Baca `X-Forwarded-For/Proto` dari reverse proxy. Matikan bila port dibuka langsung ke internet |
+| `RATE_LIMIT`, `RATE_PERIOD` | `30`, `60` | Batas POST per IP per periode (detik) |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | kosong | Mode agen Gemini |
+
+Migrasi di `migrations/` diterapkan otomatis saat server mulai. Ruang kedaluwarsa dibersihkan setiap jam. Di Cloudflare, pembersihan berjalan lewat Cron Trigger harian. `GET /api/health` dipakai untuk healthcheck. Tanpa Docker, jalankan `npm run build` lalu `npm start` (Node.js 24). Cadangkan volume dengan `docker compose cp cyberkaka:/data ./cadangan`. Bila Docker Hub membatasi unduhan, ganti base image lewat `--build-arg NODE_IMAGE=<mirror>/node:24-slim`.
 
 ## Mesin analisis
 

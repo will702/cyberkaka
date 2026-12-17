@@ -13,12 +13,15 @@
     "build": "tsc --noEmit && vite build apps/web --outDir ../../dist --emptyOutDir",
     "dev": "npm run build && wrangler d1 migrations apply DB --local && wrangler dev --local",
     "test": "vitest run",
-    "e2e": "node tests/live.ts"
+    "e2e": "node tests/live.ts",
+    "start": "node apps/server/main.ts",
+    "docker:up": "docker compose up -d --build"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.1",
     "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "@fontsource-variable/outfit": "^5.3.1",
+    "@hono/node-server": "2.1.13",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@phosphor-icons/react": "^2.1.10",
     "hono": "4.13.24",
