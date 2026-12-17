@@ -14,7 +14,7 @@ const steps = [
   ],
   [
     "Rank",
-    "The agent must open the evidence for a finding before it can propose or postpone it. Without a Gemini key, fixed local rules do the ranking.",
+    "The agent must open the evidence for a finding before it can propose or postpone it. Without a model, fixed local rules do the ranking.",
   ],
   [
     "Decide",
@@ -22,7 +22,7 @@ const steps = [
   ],
   [
     "Check again",
-    "Load the next scan to see what is gone, what remains and what is new. You confirm each fix yourself.",
+    "Load the next scan to see what is gone, what remains and what is new, and whether that scan looked for what is gone. You confirm each fix yourself.",
   ],
 ];
 
@@ -115,16 +115,19 @@ export function Landing({ state, ledger }: { state: View; ledger?: Ledger }) {
             <div>
               <dt>Cleaning can miss things.</dt>
               <dd>
-                Secrets, emails and paths inside free text are found by
-                pattern. Titles and rule names do reach Gemini when a key is
-                set, so import cleaned reports.
+                Secrets, emails and paths are found by pattern, in reports and
+                in what you type, and an unusual one can slip through. Titles
+                and rule names do reach the model provider when one is
+                connected, so import cleaned reports.
               </dd>
             </div>
             <div>
               <dt>A missing finding is not a fixed one.</dt>
               <dd>
-                A scan can cover less than the last one did. Xenon never closes
-                a ticket because a result disappeared.
+                A scan can cover less than the last one did. Xenon calls a
+                finding likely fixed only when the new scan says it ran that
+                rule on that file, and many scanners do not say. It never
+                closes a ticket because a result disappeared.
               </dd>
             </div>
             <div>
@@ -220,7 +223,12 @@ function Privacy({ state, finding }: { state: View; finding: Finding }) {
           This is the exact record the agent gets when it opens this finding.
           Paths you type into a goal
           or a question are masked too, and real ones are put back only when
-          the answer reaches you. With no Gemini key, nothing is sent at all.
+          the answer reaches you.{" "}
+          {state.engine.source === "rules"
+            ? "No model is connected, so nothing is sent at all."
+            : state.engine.blocked
+              ? "The chosen model cannot run now, so nothing is sent."
+              : "It goes to " + state.engine.name + "."}
         </p>
       </div>
     </section>

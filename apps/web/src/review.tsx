@@ -108,29 +108,37 @@ export function Review({
         <p className="hint" role="status">
           {busy === "analyze"
             ? "The agent is reading evidence. This can take up to 90 seconds."
-            : state.ai
-              ? "Gemini reads aliased paths and cleaned titles. It cannot open or close tickets."
-              : "No Gemini key is set, so fixed local rules rank by reported severity. Nothing leaves this server."}
+            : state.engine.blocked
+              ? state.engine.blocked
+              : state.ai
+                ? state.engine.name +
+                  " receives aliased paths and cleaned titles. It cannot open or close tickets."
+                : "No model is connected, so fixed local rules rank by reported severity. Nothing leaves this server."}{" "}
+          {state.engine.blocked && <a href="#console/connect">Open Connect</a>}
         </p>
         {run && (
           <div className="run">
             {run.summary && <p className="run-summary">{run.summary}</p>}
             {run.truncated && (
               <p className="alert">
-                The agent reached its step limit, so this run is incomplete.
-                Check the steps before you decide.
+                {run.stopped ?? "The agent reached its step limit."} This run is
+                incomplete. Check the steps before you decide.
               </p>
             )}
             <details>
               <summary>
-                {run.mode}, {plural(run.trace.length, "step")},{" "}
+                {run.mode}
+                {run.model && " " + run.model}, {plural(run.trace.length, "step")},{" "}
                 {run.duration < 100
                   ? "under 0.1 s"
                   : (run.duration / 1000).toFixed(1) + " s"}
                 {run.usage &&
                   ", " +
                     (run.usage.input + run.usage.output).toLocaleString("en") +
-                    " tokens"}
+                    " tokens" +
+                    (run.usage.cost === undefined
+                      ? ""
+                      : ", about $" + run.usage.cost.toFixed(4))}
               </summary>
               <ol className="trace">
                 {run.trace.map((step, i) => {

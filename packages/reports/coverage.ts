@@ -16,12 +16,18 @@ const shape = z.object({
     }),
   ),
 });
+/** A name that cleaning changed can look the same as another one, so it proves nothing. */
+const exact = (raw: string) => {
+  const name = raw.trim();
+  return name.length < 160 && !name.includes("[redacted]") && clean(name) === name ? name : null;
+};
 /** For findings a follow-up no longer shows: did that scan look for them at all? */
 export function coverage(report: unknown, missing: Finding[]): Record<string, Coverage> {
   const runs = shape.parse(report).runs.map((r) => ({
     tool: clean(r.tool.driver.name.trim()),
-    rules: new Set(r.tool.driver.rules?.map((v) => v && clean(v.id.trim()))),
-    files: new Set(r.artifacts?.map((v) => v && clean(v.location.uri.trim().split(/[?#]/)[0]))),
+    named: exact(r.tool.driver.name) !== null,
+    rules: new Set(r.tool.driver.rules?.map((v) => v && exact(v.id))),
+    files: new Set(r.artifacts?.map((v) => v && exact(v.location.uri.trim().split(/[?#]/)[0]))),
     failed: !!r.invocations?.some((v) => v?.executionSuccessful === false),
   }));
   const judge = (f: Finding): Coverage => {
@@ -31,7 +37,7 @@ export function coverage(report: unknown, missing: Finding[]): Record<string, Co
     const good = same.filter((r) => !r.failed);
     if (!good.length)
       return { status: "not_covered", reason: "The follow-up scan by " + f.tool + " reported a failure." };
-    if (good.some((r) => r.rules.has(f.rule) && r.files.has(f.path)))
+    if (good.some((r) => r.named && r.rules.has(f.rule) && r.files.has(f.path)))
       return { status: "covered", reason: "The follow-up ran this rule and scanned this file." };
     return {
       status: "unknown",

@@ -90,9 +90,11 @@ export async function choose(
   const env = c.env,
     allows = features(env),
     chosen = data.connection;
-  if (allows.own && chosen) {
+  if (chosen) {
     const view = { source: "own" as const, name: label(chosen), model: chosen.model, allows };
     const blocked = (reason: string) => ({ view: { ...view, blocked: reason } });
+    if (!allows.own)
+      return blocked("Your own model is turned off on this server. Disconnect it to continue.");
     if (chosen.base && !allows.custom)
       return blocked("Custom model addresses are turned off on this server.");
     if (client)

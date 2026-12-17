@@ -39,7 +39,7 @@ function read(name: string, description: string, select: (s: View) => unknown) {
   );
 }
 read("list_projects", "Show the current project, report and engine.", (s) => [
-  { name: s.project, report: s.report, demo: s.demo, ai: s.ai, findings: s.findings.length, followUp: !!s.after },
+  { name: s.project, report: s.report, demo: s.demo, ai: s.ai, engine: s.engine.name ?? "Local rules", findings: s.findings.length, followUp: !!s.after },
 ]);
 server.registerTool(
   "list_findings",
@@ -135,7 +135,7 @@ read(
 );
 read("compare_reports", "Compare baseline with the latest follow-up, including agent verdicts when present.", (s) =>
   s.after
-    ? { ...compare(s.findings, s.after), verification: s.verification ?? null }
+    ? { ...compare(s.findings, s.after), coverage: s.coverage ?? null, verification: s.verification ?? null }
     : "Upload a follow-up first",
 );
 server.registerTool(

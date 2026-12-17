@@ -39,4 +39,4 @@ Source code goes from the user's machine to their chosen provider, never through
 Each adapter is a request builder and a reply reader over `fetch`. Four SDKs would add far more code than they replace and would handle retries, logging and redirects in four different ways. Cost: we track API changes ourselves.
 
 ## 4. Connection settings live in workspace state
-Provider, model and URL are not secret. Keeping them in the workspace document makes a change atomic and puts it in the ledger. The key is never part of it.
+Provider, model and URL are not secret. Keeping them in the workspace document makes a change atomic and puts it in the ledger. The key is never part of it. The only new table is `leases`, which allows one model run at a time per workspace.

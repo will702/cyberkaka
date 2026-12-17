@@ -1,13 +1,15 @@
 import type { Sync } from "./lib.ts";
 import { Code } from "./parts.tsx";
+import { Engine } from "./engine.tsx";
+import type { View } from "../../../packages/shared/state.ts";
 
 export function Connect({
-  ai,
+  state,
   secret,
   busy,
   sync,
 }: {
-  ai: boolean;
+  state: View;
   secret: string;
   busy: string;
   sync: Sync;
@@ -60,23 +62,7 @@ node apps/cli/main.ts analyze`}
           )}
         </Code>
       </section>
-      <section aria-labelledby="engine-title">
-        <h2 id="engine-title">Analysis engine</h2>
-        {ai ? (
-          <p>Gemini is connected on this server.</p>
-        ) : (
-          <>
-            <p>
-              This server uses fixed local rules. Add a Gemini key to{" "}
-              <code>.dev.vars</code> (Wrangler) or <code>.env</code> (Docker)
-              and restart to turn on the agent and chat.
-            </p>
-            <Code title="Settings">
-              {"GEMINI_API_KEY=your-key\nGEMINI_MODEL=gemini-2.5-flash"}
-            </Code>
-          </>
-        )}
-      </section>
+      <Engine state={state} busy={busy} sync={sync} />
     </>
   );
 }

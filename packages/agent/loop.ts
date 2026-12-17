@@ -1,3 +1,4 @@
+import { limits } from "./limits.ts";
 import { allowed, type Actor } from "../policy/index.ts";
 import { cost, find } from "../providers/models.ts";
 import {
@@ -10,9 +11,6 @@ import {
 } from "../providers/index.ts";
 export type { Engine };
 export type Usage = { calls: number; input: number; output: number; cost?: number };
-/** Caps for one run. The last reply can pass the token and cost caps, because
- * its size is only known once it arrives. */
-export const limits = { requests: 16, calls: 80, tokens: 400_000, cost: 1, output: 16_000 };
 export const stops = {
   turns: "its step limit",
   time: "its time limit",
@@ -89,8 +87,9 @@ export async function loop(o: {
     const price = reply.usage && cost(o.engine, reply.usage);
     if (price !== undefined) usage.cost = (usage.cost ?? 0) + price;
     messages.push({ role: "assistant", text: reply.text, raw: reply.raw });
-    if (reply.cut || (!reply.calls.length && reminded)) {
-      const error = new ProviderError("reply");
+    // Without usage the token and cost limits cannot work.
+    if (!reply.usage || reply.cut || (!reply.calls.length && reminded)) {
+      const error = new ProviderError(reply.usage ? "reply" : "usage");
       return { usage, stopped: error.message, error };
     }
     if (!reply.calls.length) {

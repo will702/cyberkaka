@@ -383,6 +383,49 @@ it("calls a missing finding fixed only when the scan looked for it", async () =>
   const done = await verifyFixes(findings, next, engine("gemini"), { coverage: judge(full) });
   expect(done.items).toMatchObject([{ id, verdict: "likely_fixed" }]);
 });
+it("never takes a name that cleaning changed as proof", async () => {
+  const report = (rule: string, uri: string, results = true) => ({
+    version: "2.1.0",
+    runs: [
+      {
+        tool: { driver: { name: "T", rules: [{ id: rule }] } },
+        artifacts: [{ location: { uri } }],
+        results: results
+          ? [{ ruleId: rule, message: { text: "t" }, locations: [{ physicalLocation: { artifactLocation: { uri } } }] }]
+          : [],
+      },
+    ],
+  });
+  for (const [a, b] of [
+    [["sqli", "src/UserAuthenticationController.java"], ["sqli", "src/PaymentProcessingServiceImpl.java"]],
+    [["detect-non-literal-fs-filename", "a.js"], ["detect-possible-timing-attacks", "a.js"]],
+    [["sqli", "src/UserAuthenticationController.java"], ["sqli", "src/[redacted].java"]],
+  ]) {
+    const gone = await parse(report(a[0], a[1]));
+    expect(Object.values(coverage(report(b[0], b[1], false), gone))[0].status).toBe("unknown");
+  }
+  const gone = await parse(report("sqli", "src/a.js"));
+  expect(Object.values(coverage(report("sqli", "src/a.js", false), gone))[0].status).toBe("covered");
+});
+it("stops when a model hides its usage", async () => {
+  fake("compatible", () =>
+    Response.json({ choices: [{ finish_reason: "tool_calls", message: { role: "assistant", tool_calls: [{ id: "1", type: "function", function: { name: "inventory", arguments: "{}" } }] } }] }),
+  );
+  await expect(analyze(await parse(before), "x", engine("compatible"))).rejects.toThrow("did not report");
+});
+it("blocks a chosen model after the feature is turned off", async () => {
+  const h = harness({ ...settings, GEMINI_API_KEY: "server" }),
+    web = jar(h);
+  await web.go("session", {});
+  await web.go("connect", { version: 0, provider: "anthropic", model: "claude-opus-5-5", key: secret });
+  Object.assign(h.env, { XENON_FEATURES: "" });
+  const { sent } = fake("gemini", () => []);
+  expect((await web.state()).engine.blocked).toContain("turned off");
+  expect((await web.go("analyze", { version: 1 })).status).toBe(400);
+  expect(sent).toHaveLength(0);
+  expect((await web.go("disconnect", { version: 1 })).status).toBe(200);
+  expect((await web.state()).engine.source).toBe("server");
+});
 it("claims no coverage for a scan whose results were cut", () => {
   const entry = (i: number) => ({
     ruleId: "R" + i,

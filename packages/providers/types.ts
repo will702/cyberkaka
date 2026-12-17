@@ -50,6 +50,7 @@ const reasons = {
   refused: "The model declined this request.",
   unavailable: "The model provider is unavailable.",
   reply: "The model sent a reply Xenon cannot use.",
+  usage: "The model did not report its usage, so Xenon cannot apply its limits.",
   address: "This model address is not allowed.",
 } as const;
 export type Reason = keyof typeof reasons;

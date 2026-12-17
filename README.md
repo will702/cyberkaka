@@ -30,10 +30,10 @@
 | | Fitur | Penjelasan |
 |---|---|---|
 | 📥 | **Impor SARIF 2.1.0** | Entri berulang dikelompokkan. Contoh sintetis: 24 entri menjadi 6 temuan. |
-| 🤖 | **Agen prioritas** | Gemini memanggil alat dan mengusulkan paling banyak 3 prioritas. |
+| 🤖 | **Agen prioritas** | Model pilihan Anda memanggil alat dan mengusulkan paling banyak 3 prioritas. |
 | 🔎 | **Jejak bukti** | Setiap temuan menautkan referensi `runs[i].results[j]`. |
 | ✅ | **Persetujuan manusia** | Tiket hanya lahir dari persetujuan di web. |
-| 🔁 | **Perbandingan rilis** | Menandai temuan bertahan, tidak terlihat dan baru. |
+| 🔁 | **Perbandingan rilis** | Menandai temuan bertahan, tidak terlihat dan baru, serta apakah pemindaian lanjutan memang memeriksanya. |
 | 🔌 | **Tiga antarmuka** | Web, CLI dan server MCP memakai API yang sama. |
 
 ## Arsitektur
@@ -50,7 +50,7 @@ flowchart LR
     D[("D1: keadaan dan riwayat")]
     R[("R2: salinan laporan")]
   end
-  G["Gemini API"]
+  G["Penyedia model: Anthropic, OpenAI, Gemini atau yang kompatibel"]
   W -- "kuki HttpOnly" --> A
   C -- "kunci Bearer" --> A
   M -- "kunci Bearer" --> A
@@ -65,13 +65,13 @@ flowchart LR
 sequenceDiagram
   actor U as Pengembang
   participant A as API
-  participant G as Gemini
+  participant G as Model
   participant D as D1
   U->>A: Impor SARIF
   A->>A: Validasi, samarkan, kelompokkan
   A->>D: Simpan temuan
   U->>A: Jalankan analisis
-  loop Maksimal 6 putaran
+  loop Maksimal 12 putaran
     A->>G: Hasil alat dan metadata
     G-->>A: project_context, inventory, evidence, propose
   end
@@ -123,19 +123,25 @@ DOMAIN=xenon.contoh.id docker compose --profile https up -d --build
 | `DATA_DIR` | `/data` di image | Basis data SQLite dan salinan laporan |
 | `TRUST_PROXY` | `1` di compose | Baca `X-Forwarded-For/Proto` dari reverse proxy. Matikan bila port dibuka langsung ke internet |
 | `RATE_LIMIT`, `RATE_PERIOD` | `30`, `60` | Batas POST per IP per periode (detik) |
-| `GEMINI_API_KEY`, `GEMINI_MODEL` | kosong | Mode agen Gemini |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | kosong | Satu kunci Gemini untuk seluruh server |
+| `XENON_FEATURES` | kosong | `providers` mengizinkan kunci model milik pengguna, `custom-url` menambah alamat kompatibel OpenAI |
+| `XENON_SECRET` | kosong | Mengenkripsi kunci pengguna di kuki, minimal 32 karakter. Tanpa ini `providers` tetap mati |
 
 Migrasi di `migrations/` diterapkan otomatis saat server mulai. Ruang kedaluwarsa dibersihkan setiap jam. Di Cloudflare, pembersihan berjalan lewat Cron Trigger harian. `GET /api/health` dipakai untuk healthcheck. Tanpa Docker, jalankan `npm run build` lalu `npm start` (Node.js 24). Cadangkan volume dengan `docker compose cp xenon:/data ./cadangan`. Bila Docker Hub membatasi unduhan, ganti base image lewat `--build-arg NODE_IMAGE=<mirror>/node:24-slim`.
 
 ## Mesin analisis
 
-Tanpa kunci, demo menggunakan aturan deterministik yang ditandai di layar. Untuk penilaian agen AI, isi berkas lokal `.dev.vars` yang diabaikan Git dengan `GEMINI_API_KEY` dan opsional `GEMINI_MODEL` (bawaan `gemini-2.5-flash`) serta `GEMINI_THINKING` (anggaran token penalaran; tanpa ini memakai bawaan model). Pilih model yang tersedia di akun dan mendukung pemanggilan fungsi. Mulai ulang Wrangler. Uji dengan kunci valid sebelum merekam.
+Tanpa kunci, demo menggunakan aturan deterministik yang ditandai di layar. Untuk penilaian agen AI, isi berkas lokal `.dev.vars` yang diabaikan Git dengan `GEMINI_API_KEY` dan opsional `GEMINI_MODEL` (bawaan `gemini-3.5-flash-lite`) serta `GEMINI_THINKING` (anggaran token penalaran; tanpa ini memakai bawaan model). Pilih model yang tersedia di akun dan mendukung pemanggilan fungsi. Mulai ulang Wrangler. Uji dengan kunci valid sebelum merekam.
 
-Agen Gemini memanggil alat bertahap: konteks proyek, inventaris temuan, bukti untuk temuan yang dipilih, keputusan manusia sebelumnya, lalu usulan dan catatan penundaan. Tujuan analisis bisa dipilih atau ditulis bebas hingga 300 karakter; batas usulan diatur 3–20. Setiap usulan berisi penanggung jawab, tindakan, kriteria penerimaan, alasan prioritas, serta perkiraan kategori OWASP, CWE dari daftar tetap dan tingkat keyakinan. Temuan yang tidak diusulkan dicatat sebagai ditunda beserta alasannya; catatan ini bukan keputusan.
+Dengan `XENON_FEATURES=providers` dan `XENON_SECRET`, setiap pengguna dapat memilih Anthropic, OpenAI atau Gemini beserta model dan kuncinya di **Connect**. Kunci dienkripsi di kuki HttpOnly yang berakhir bersama sesi peramban, terikat pada satu ruang, penyedia dan alamat, dan tidak disimpan di server. Server tetap melihat kunci saat agen berjalan. CLI dan MCP tidak bisa memakainya. Jika model pilihan tidak bisa dipakai, analisis diblokir dengan alasannya dan tidak diganti diam-diam. Model di luar daftar `packages/providers/models.ts` harus lulus **Test connection** lebih dulu. `custom-url` menambah alamat HTTPS publik yang kompatibel dengan OpenAI. Di Docker, koneksi dikunci ke alamat IP yang sudah diperiksa. Di Workers, pemeriksaan DNS terjadi sebelum koneksi, sehingga masih ada celah kecil bila jawaban DNS berubah di antaranya.
 
-Model menerima ID, tingkat, aturan dan judul yang telah disamarkan untuk seluruh temuan, serta alat, alias lokasi berkas (misalnya `file-01.ts`) dan nomor baris hanya untuk temuan yang diminta lewat alat bukti. Lokasi berkas asli tidak dikirim, termasuk yang Anda ketik di tujuan atau pertanyaan, dan baru dikembalikan saat jawaban ditampilkan. Jalur di dalam teks bebas dikenali dengan pola, jadi tetap gunakan laporan yang sudah dibersihkan. Keputusan sebelumnya, tujuan dan pertanyaan ikut dikirim. Referensi sumber tidak dikirim. Server menolak ID yang belum diperiksa, CWE di luar daftar dan jumlah usulan yang tidak sesuai di ruang demo; penolakan dikembalikan ke model untuk diperbaiki dalam batas 12 langkah dan 90 detik. Satu kegagalan jaringan dicoba ulang sekali. Jika model gagal total, analisis berhenti dan keputusan sebelumnya tetap tersimpan. Hasil sebagian ditandai. Penggunaan token tercatat pada jejak. Hasil ini tidak membuktikan adanya kerentanan maupun keberhasilan perbaikan.
+Setiap proses dibatasi 16 permintaan jaringan, 80 pemanggilan alat, 400.000 token dan $1, dengan satu proses per ruang. Balasan terakhir bisa sedikit melewati batas token atau biaya. Bila harga model tidak diketahui, hanya token yang ditampilkan.
 
-Setelah laporan lanjutan dimuat, **Check fixes** meminta agen menilai setiap temuan yang hilang, bertahan atau baru: kemungkinan diperbaiki, perlu pemindaian ulang, masih terlihat atau temuan baru. Penilaian ini saran; status tiket hanya berubah lewat tombol konfirmasi di web. Tanpa kunci, pembanding memakai aturan lokal yang konservatif.
+Agen memanggil alat bertahap: konteks proyek, inventaris temuan, bukti untuk temuan yang dipilih, keputusan manusia sebelumnya, lalu usulan dan catatan penundaan. Tujuan analisis bisa dipilih atau ditulis bebas hingga 300 karakter; batas usulan diatur 3–20. Setiap usulan berisi penanggung jawab, tindakan, kriteria penerimaan, alasan prioritas, serta perkiraan kategori OWASP, CWE dari daftar tetap dan tingkat keyakinan. Temuan yang tidak diusulkan dicatat sebagai ditunda beserta alasannya; catatan ini bukan keputusan.
+
+Model menerima ID, tingkat, aturan dan judul yang telah disamarkan untuk seluruh temuan, serta alat, alias lokasi berkas (misalnya `file-01.ts`) dan nomor baris hanya untuk temuan yang diminta lewat alat bukti. Lokasi berkas asli tidak dikirim, termasuk yang Anda ketik di tujuan atau pertanyaan, dan baru dikembalikan saat jawaban ditampilkan. Jalur di dalam teks bebas dikenali dengan pola, jadi tetap gunakan laporan yang sudah dibersihkan. Keputusan sebelumnya, tujuan dan pertanyaan ikut dikirim. Referensi sumber tidak dikirim. Server menolak ID yang belum diperiksa, CWE di luar daftar dan jumlah usulan yang tidak sesuai di ruang demo; penolakan dikembalikan ke model untuk diperbaiki dalam batas 12 langkah dan 90 detik. Satu kegagalan jaringan dicoba ulang sekali. Jika batas tercapai atau penyedia gagal di tengah jalan, usulan yang sudah ada disimpan dan ditandai sebagai sebagian beserta alasannya. Penggunaan token tercatat pada jejak. Hasil ini tidak membuktikan adanya kerentanan maupun keberhasilan perbaikan.
+
+Setelah laporan lanjutan dimuat, **Check fixes** meminta agen menilai setiap temuan yang hilang, bertahan atau baru: kemungkinan diperbaiki, perlu pemindaian ulang, masih terlihat atau temuan baru. "Kemungkinan diperbaiki" ditolak kecuali laporan lanjutan menyatakan aturan itu dijalankan pada berkas itu (`tool.driver.rules` dan `artifacts` di SARIF). Banyak pemindai tidak mencantumkannya, jadi hasilnya sering "tidak diketahui". Penilaian ini saran; status tiket hanya berubah lewat tombol konfirmasi di web. Tanpa kunci, pembanding memakai aturan lokal yang konservatif.
 
 **Ask the agent** menyediakan tanya jawab tentang laporan aktif di web. Jawaban ditulis dalam bahasa Inggris dan boleh merujuk temuan yang sudah diperiksa agen; rujukan ditampilkan sebagai tautan ke bukti. Dua puluh pesan terakhir disimpan per ruang dan dihapus saat laporan baru diimpor.
 
@@ -153,7 +159,7 @@ Satu ruang demo menyimpan satu laporan aktif dan satu pembanding. R2 menyimpan s
 
 ## CLI dan MCP
 
-Di menu **CLI & MCP**, buat kunci. Rotasi membatalkan kunci sebelumnya. Simpan melalui variabel lingkungan tanpa mencatat kunci di riwayat perintah.
+Di menu **Connect**, buat kunci. Rotasi membatalkan kunci sebelumnya. Simpan melalui variabel lingkungan tanpa mencatat kunci di riwayat perintah.
 
 ```sh
 export XENON_URL=http://127.0.0.1:8787
@@ -189,13 +195,15 @@ JSDOM_PATH=jsdom npm test
 # Di terminal kedua saat npm run dev aktif
 npx playwright install chromium
 npm run e2e
+# Opsional, berbayar: uji model sungguhan dengan kunci dari variabel lingkungan
+node tests/providers.live.ts
 wrangler deploy --dry-run
 ```
 
-Untuk penerapan terpisah, buat D1 dengan `wrangler d1 create xenon`, ganti `database_id` di wrangler.jsonc dengan ID hasilnya, dan buat bucket privat melalui `wrangler r2 bucket create xenon-reports`. Terapkan `wrangler d1 migrations apply DB --remote`, jalankan `npm run build` dan `wrangler deploy`. Atur rahasia menggunakan `wrangler secret put GEMINI_API_KEY`. Pastikan konfigurasi nama sumber daya, kuota, kunci dan izin sesuai akun. Periksa sesi baru, mode Gemini, alur persetujuan dan perbandingan pada URL publik sebelum menyerahkan.
+Untuk penerapan terpisah, buat D1 dengan `wrangler d1 create xenon`, ganti `database_id` di wrangler.jsonc dengan ID hasilnya, dan buat bucket privat melalui `wrangler r2 bucket create xenon-reports`. Terapkan `wrangler d1 migrations apply DB --remote`, jalankan `npm run build` dan `wrangler deploy`. Atur rahasia menggunakan `wrangler secret put GEMINI_API_KEY`, dan `XENON_SECRET` bila `XENON_FEATURES` diaktifkan. Pastikan konfigurasi nama sumber daya, kuota, kunci dan izin sesuai akun. Periksa sesi baru, mode agen, alur persetujuan dan perbandingan pada URL publik sebelum menyerahkan.
 
 ## Teknologi dan atribusi
 
-React, React DOM, Hono, Zod, SDK MCP TypeScript, Vite, Phosphor Icons dan Vitest (MIT), Source Serif 4, Geist dan JetBrains Mono (OFL-1.1), TypeScript dan Playwright (Apache-2.0). Ketentuan penyedia berlaku untuk Cloudflare dan Gemini. Lisensi dependensi tetap milik masing-masing pemegang hak. Belum ada lisensi distribusi yang ditetapkan tim untuk kode proyek.
+React, React DOM, Hono, Zod, SDK MCP TypeScript, Vite, Phosphor Icons dan Vitest (MIT), Source Serif 4, Geist dan JetBrains Mono (OFL-1.1), TypeScript dan Playwright (Apache-2.0). Ketentuan penyedia berlaku untuk Cloudflare dan penyedia model yang dipakai. Lisensi dependensi tetap milik masing-masing pemegang hak. Belum ada lisensi distribusi yang ditetapkan tim untuk kode proyek.
 
 Referensi desain teknis meliputi [GitHub SARIF](https://docs.github.com/en/code-security/reference/code-scanning/sarif-files/sarif-support), [DefectDojo](https://github.com/DefectDojo/django-DefectDojo) dan [Cloudflare Security Audit Skill](https://github.com/cloudflare/security-audit-skill). Data PasarKita sepenuhnya sintetis. Lihat [catatan kompetisi](docs/competition/README.md) untuk batas verifikasi dan penggunaan AI.

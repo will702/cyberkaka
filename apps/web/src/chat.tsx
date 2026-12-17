@@ -58,8 +58,8 @@ export function Chat({
       <div className="chat-log" role="log">
         {!state.ai ? (
           <p>
-            Chat needs Gemini, and this server has no key.{" "}
-            <a href="#console/connect">See how to add one</a>
+            {state.engine.blocked ?? "Chat needs a model, and none is connected."}{" "}
+            <a href="#console/connect">Open Connect</a>
           </p>
         ) : (
           !chat.length && (

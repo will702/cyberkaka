@@ -17,7 +17,8 @@ function gemini(turns: Call[][]) {
     const parts = turns[bodies.length] ?? [{ name: "inventory" }];
     bodies.push(String(opts.body));
     return Response.json({
-      candidates: [
+      usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 },
+        candidates: [
         { content: { role: "model", parts: parts.map((c) => ({ functionCall: c })) } },
       ],
     });

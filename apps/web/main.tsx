@@ -204,7 +204,7 @@ function App() {
           <LedgerPage ledger={ledger} project={state.project} />
         )}
         {page === "connect" && (
-          <Connect ai={state.ai} secret={secret} busy={busy} sync={sync} />
+          <Connect state={state} secret={secret} busy={busy} sync={sync} />
         )}
       </main>
       {chat && (
