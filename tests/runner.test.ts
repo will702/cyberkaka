@@ -617,6 +617,11 @@ it("keeps sites apart, behind their flag, and their states in order", async () =
     const env = { ...t.s.h.env, XENON_FEATURES: "accounts,jobs" };
     const off = await t.s.h.app.request("http://localhost/api/runner/site", { method: "POST", body: '{"host":"shop.example.com"}', headers: { "content-type": "application/json", authorization: "Bearer " + t.s.me.key } }, env);
     expect((await read(off)).site).toBeNull();
+    const closed = harness({ ...on, XENON_FEATURES: "accounts,jobs" }), web = jar(closed), key = passkey(origin);
+    await web.go("session", {});
+    await web.go("account/register", key.create(await read(await web.go("account/register-options", { name: "t" }))));
+    expect(await read(await web.go("jobs"))).not.toHaveProperty("sites");
+    expect((await web.go("jobs/add-site", { host: "shop.example.com" })).status).toBe(400);
     expect(merged).toMatch(/^[0-9a-f]{40}$/);
     expect((await t.s.web.go("jobs/drop-site", { host: "shop.example.com" })).status).toBe(200);
     expect((await read(await t.s.web.go("jobs"))).sites).toEqual([]);

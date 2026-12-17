@@ -62,6 +62,8 @@ it("keeps going when single pages break off, and reports no cookie value", async
   expect(of("Exposed files")).toMatchObject({ ok: true, detail: expect.stringContaining("No answer for /.env.") });
   expect(of("Cookies").detail).toContain("unusual name lacks HttpOnly");
   expect(JSON.stringify(results)).not.toContain("s3cr3t");
+  const far = await look({ "/": { body: '<script src="/b.js"></script>' }, "/b.js": { body: "x\n//# sourceMappingURL=https://other.example.com/far.map" } });
+  expect(far.s.seen.map((r) => r.url)).not.toContain("/far.map");
   const loop = await look({ "*": { status: 302, headers: { location: "/" } } });
   expect(loop.results.at(-1)).toMatchObject({ check: "Home page", ok: null });
 });
