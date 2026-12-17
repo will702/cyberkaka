@@ -16,9 +16,10 @@ import type { State, Decision } from "../../packages/shared/state.ts";
 import { allowed } from "../../packages/policy/index.ts";
 import { sha256 as digest } from "../../packages/shared/seal.ts";
 import { account, actor, guestCookie, locate, type Space } from "./account.ts";
-import { change, createSpace, erase, sample } from "./space.ts";
+import { change, createSpace, erase, leased, sample } from "./space.ts";
+import { checkpoint, latest, publishes, type Publishing } from "./checkpoint.ts";
 import { choose, connect, disconnect, forget, type Settings } from "./engine.ts";
-export type Env = Settings & {
+export type Env = Settings & Publishing & {
   LIMIT: RateLimit;
   DB: D1Database;
   REPORTS: R2Bucket;
@@ -77,25 +78,6 @@ const failed = (message: string) => (cause: unknown) => {
     message: cause instanceof ProviderError ? cause.message + " " + message : message,
   });
 };
-/** One model run at a time per workspace, so limits cannot be multiplied. */
-async function leased<T>(db: D1Database, space: string, run: () => Promise<T>): Promise<T> {
-  const holder = crypto.randomUUID(),
-    now = Date.now();
-  // Longer than any run may take, so one that crashed frees itself.
-  const lease = await db
-    .prepare(
-      "INSERT INTO leases(space,holder,expires) VALUES(?,?,?) ON CONFLICT(space) DO UPDATE SET holder=excluded.holder,expires=excluded.expires WHERE leases.expires<?",
-    )
-    .bind(space, holder, now + 180000, now)
-    .run();
-  if (!lease.meta.changes)
-    throw new HTTPException(409, { message: "The agent is already working in this workspace." });
-  try {
-    return await run();
-  } finally {
-    await db.prepare("DELETE FROM leases WHERE space=? AND holder=?").bind(space, holder).run();
-  }
-}
 const by = (run: { mode: string; model?: string }) =>
   run.mode + (run.model ? " " + run.model : "");
 app.use(
@@ -186,11 +168,16 @@ app.all("/api/:action", async (c) => {
   if (action === "proof" && c.req.method === "GET") {
     const { results } = await db
       .prepare(
-        "SELECT version,created,event,prev,digest,hash FROM history WHERE space=? AND version<=? ORDER BY version",
+        "SELECT version,created,event,prev,digest,hash,format,actor,evidence FROM history WHERE space=? AND version<=? ORDER BY version",
       )
       .bind(id, version)
       .all();
-    return c.json({ entries: results, state: row.data });
+    return c.json({
+      entries: results,
+      state: row.data,
+      checkpoint: await latest(c.env, id),
+      publishes: publishes(c.env).on,
+    });
   }
   if (c.req.method !== "POST") throw bad();
   const body = await c.req.json().catch(() => {
@@ -205,6 +192,7 @@ app.all("/api/:action", async (c) => {
   if (body.version !== version) throw stale();
   let event = "",
     key: string | undefined,
+    evidence: string | undefined,
     commit: (() => void | Promise<void>) | undefined;
   if (view.blocked && ["analyze", "verify", "ask", "probe"].includes(action))
     throw bad(view.blocked);
@@ -238,7 +226,9 @@ app.all("/api/:action", async (c) => {
       );
     });
     const report = crypto.randomUUID();
-    await c.env.REPORTS.put(id + "/" + report, JSON.stringify(findings));
+    const copy = JSON.stringify(findings);
+    evidence = await digest(copy);
+    await c.env.REPORTS.put(id + "/" + report, copy);
     if (action === "import") {
       data.demo = demo;
       data.findings = findings;
@@ -355,7 +345,13 @@ app.all("/api/:action", async (c) => {
   if (new TextEncoder().encode(json).length > 1500000)
     throw bad("This workspace is full.");
   const update = await (
-    await change(db, row, { json, event, client: key && (await digest(key)) })
+    await change(db, row, {
+      json,
+      event,
+      evidence,
+      actor: auth ? "client" : found.session ? "account" : "guest",
+      client: key && (await digest(key)),
+    })
   ).run();
   if (!update.meta.changes) throw stale();
   await commit?.();
@@ -389,5 +385,6 @@ export default {
   fetch: app.fetch,
   async scheduled(_event, env, ctx) {
     ctx.waitUntil(purge(env).then((n) => console.log("purge", n)));
+    ctx.waitUntil(checkpoint(env).then((n) => console.log("checkpoints", n)));
   },
 } satisfies ExportedHandler<Env>;

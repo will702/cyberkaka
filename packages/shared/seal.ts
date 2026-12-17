@@ -5,6 +5,11 @@ export type Entry = {
   prev: string | null;
   digest: string | null;
   hash: string | null;
+  /** Format 2 also seals the next two. Older entries have none of them. */
+  format?: number | null;
+  actor?: string | null;
+  /** SHA-256 of the report stored with this entry. */
+  evidence?: string | null;
 };
 export const genesis = "0".repeat(64);
 export async function sha256(s: string) {
@@ -16,8 +21,15 @@ export async function sha256(s: string) {
     b.toString(16).padStart(2, "0"),
   ).join("");
 }
+/** The exact text that is hashed: a JSON array in this order, without spaces. */
 export const seal = (e: Omit<Entry, "hash">) =>
-  sha256(JSON.stringify([e.prev, e.version, e.created, e.event, e.digest]));
+  sha256(
+    JSON.stringify(
+      e.format === 2
+        ? ["xenon-2", e.prev, e.version, e.created, e.actor, e.event, e.digest, e.evidence ?? null]
+        : [e.prev, e.version, e.created, e.event, e.digest],
+    ),
+  );
 export type Check = {
   ok: boolean;
   sealed: number;

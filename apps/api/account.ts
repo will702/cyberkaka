@@ -273,6 +273,7 @@ account.post("/:step", async (c) => {
       await change(db, row, {
         json: row.data,
         event: "Workspace moved into an account",
+        actor: "account",
         owner: user,
         expires: forever,
       }),

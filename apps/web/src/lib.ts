@@ -14,7 +14,15 @@ export type Sync = (
   input?: object,
   target?: Page,
 ) => Promise<boolean>;
-export type Ledger = { entries: Entry[]; check?: Check };
+export type Ledger = {
+  entries: Entry[];
+  check?: Check;
+  /** The whole answer, for download. */
+  file: object;
+  /** This server publishes checkpoints. */
+  publishes: boolean;
+  checkpoint?: { n: number; created: string; version: number; url: string | null; log: object | null };
+};
 
 export const levels: Record<string, string> = {
   error: "Critical",
@@ -45,13 +53,16 @@ export const api = (path: string, body?: object) =>
   request(path, body) as unknown as Promise<View & { key: string }>;
 
 export async function loadLedger(): Promise<Ledger> {
-  const { entries, state } = (await request("proof")) as unknown as {
-    entries: Entry[];
+  const file = (await request("proof")) as unknown as Omit<Ledger, "file" | "check"> & {
     state: string;
   };
+  const { entries, state, publishes } = file;
   // Browsers only offer hashing on HTTPS and localhost.
   return {
     entries,
+    file,
+    publishes,
+    checkpoint: file.checkpoint ?? undefined,
     check: globalThis.crypto?.subtle
       ? await verifyChain(entries, state)
       : undefined,
