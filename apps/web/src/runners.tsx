@@ -91,8 +91,10 @@ export function Runners({ state, busy: working, sync }: { state: View; busy: boo
       <h2 id="runner-title">Runner</h2>
       <p>
         A runner works on code on your own machine. Untrusted code runs in a
-        container there, without your credentials. A push needs your passkey
-        every time, and the runner checks that signature itself.
+        container there, without your credentials. A push or pull request
+        needs your passkey, and the runner checks that signature itself. Only on
+        that machine can you allow pull requests for verified fixes without
+        asking.
       </p>
       {error && <p className="alert" role="alert">{error}</p>}
       {info.runners.length > 0 && (

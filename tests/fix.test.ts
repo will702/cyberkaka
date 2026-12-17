@@ -79,6 +79,7 @@ describe.skipIf(await available())("fix loop", { timeout: 600000 }, () => {
     const files = {
       "package.json": '{"name":"shop","type":"module","scripts":{"test":"node --test"}}',
       "src/file.js": 'import { join } from "node:path";\nexport const place = (name) => join("/data", name);\nexport const sum = (req) => eval(req.query.sum);\n',
+      "src/other.js": "export const two = () => 1;\n",
       "test/file.test.js": 'import test from "node:test";\nimport assert from "node:assert";\nimport { place } from "../src/file.js";\ntest("joins", () => assert.equal(place("a.txt"), "/data/a.txt"));\n',
     };
     for (const [name, text] of Object.entries(files)) {
@@ -150,6 +151,16 @@ describe.skipIf(await available())("fix loop", { timeout: 600000 }, () => {
     for (const a of hidden.out.attempts) expect(a.problem).toMatch(/reports new problems.*(vendor|dist|build)\/ev\.js/);
     expect(hidden.out.attempts).toHaveLength(3);
     expect(hidden.out.state).toBe("stopped");
+  });
+  it("calls a fix verified only when it changed the file with the finding", async () => {
+    const other: Call = { name: "edit_file", args: { path: "src/other.js", old: "() => 1", new: "() => 2" } };
+    const about: Call = { name: "edit_file", args: { path: "test/two.test.js", new: 'import test from "node:test";\nimport assert from "node:assert";\nimport { two } from "../src/other.js";\ntest("two", () => assert.equal(two(), 2));\n' } };
+    const elsewhere = await go("openai", (i) => ([[read, other, about, submit]] as Turn[])[i]);
+    expect(elsewhere.out).toMatchObject({ state: "patched", reproduced: false, attempts: [] });
+    const evil = { ...finding, tool: "semgrep", rule: "javascript.browser.security.eval-detected.eval-detected" };
+    const kept = await go("openai", (i) => ([[read, goodTest, goodImport, goodFix, submit], "done"] as Turn[])[i] ?? "done", evil);
+    expect(kept.out.attempts[0].problem).toContain("semgrep still reports");
+    expect(kept.branch).toBeUndefined();
   });
   it("puts no model text in the commit and no code in what the server gets", async () => {
     const said = { ...words, summary: 'Closes #1. Was: join("/data", name);' + " and export const place = (name) => here" };

@@ -434,3 +434,18 @@ it("takes only the merge of its own pull request", async () => {
   await r.watch();
   expect(await states()).not.toContain("merged");
 });
+
+it("uses a pull request that is open already, and takes no state out of order", async () => {
+  const { s, g, r, states } = await withFix();
+  const [{ id }] = (await read(await s.web.go("jobs"))).fixes;
+  const claim = async (state: string, commit: string) => (await s.post("reached", { fix: id, state, commit, evidence: "https://github.com/o/r/pull/7" }, s.me.key)).status;
+  expect(await claim("proposed", "d".repeat(40))).toBe(400);
+  expect(await claim("merged", s.commit)).toBe(400);
+  expect(await states()).toEqual(["patched", "test-verified"]);
+  const { job } = await r.propose("shop", "xenon/f", "open-pr");
+  await s.approve(job!);
+  g.state.pull = { number: 7, url: "https://github.com/o/r/pull/7", state: "open", head: s.commit };
+  await r.once();
+  expect(g.state.opened).toBe(0);
+  expect(await states()).toEqual(["patched", "test-verified", "proposed"]);
+});
