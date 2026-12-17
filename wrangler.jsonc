@@ -1,5 +1,5 @@
 {
-  "name": "cyberkaka",
+  "name": "xenon",
   "main": "apps/api/index.ts",
   "compatibility_date": "2026-10-01",
   "triggers": { "crons": ["17 3 * * *"] },
@@ -14,9 +14,9 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "cyberkaka",
-      "database_id": "2c093c59-4c9f-4e0b-9a47-ea52a03f6294",
+      "database_name": "xenon",
+      "database_id": "1dd30b61-de45-499a-ad86-37d6c2a26119",
     },
   ],
-  "r2_buckets": [{ "binding": "REPORTS", "bucket_name": "cyberkaka-reports" }],
+  "r2_buckets": [{ "binding": "REPORTS", "bucket_name": "xenon-reports" }],
 }
