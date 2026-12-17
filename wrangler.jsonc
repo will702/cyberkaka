@@ -15,7 +15,7 @@
     {
       "binding": "DB",
       "database_name": "cyberkaka",
-      "database_id": "local-only",
+      "database_id": "2c093c59-4c9f-4e0b-9a47-ea52a03f6294",
     },
   ],
   "r2_buckets": [{ "binding": "REPORTS", "bucket_name": "cyberkaka-reports" }],
