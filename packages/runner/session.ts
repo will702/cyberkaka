@@ -20,6 +20,8 @@ export const project = z.strictObject({
   /** Hosts an install may reach. */
   registries: z.array(z.string()).min(1).default(["registry.npmjs.org"]),
   test: z.array(z.string()).min(1).optional(),
+  /** Let an MCP client, and so its model provider, see this code. */
+  shareCode: z.boolean().default(false),
 });
 export type Project = z.infer<typeof project>;
 const path = { type: "string", description: "Relative to the root of the repository." };

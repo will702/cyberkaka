@@ -2,6 +2,7 @@ import type { Sync } from "./lib.ts";
 import { Code } from "./parts.tsx";
 import { Account } from "./account.tsx";
 import { Engine } from "./engine.tsx";
+import { Runners } from "./runners.tsx";
 import type { View } from "../../../packages/shared/state.ts";
 
 export function Connect({
@@ -64,6 +65,7 @@ node apps/cli/main.ts analyze`}
         </Code>
       </section>
       <Account state={state} sync={sync} />
+      {state.accounts && <Runners state={state} />}
       <Engine state={state} busy={busy} sync={sync} />
     </>
   );
