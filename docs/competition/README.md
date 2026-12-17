@@ -6,7 +6,7 @@ Proposal dan poster masih berupa draf. Isi identitas, gunakan templat sampul res
 
 Tim perlu meninjau ketentuan penggunaan AI pada halaman 12 dan 20 bersama panitia sebelum menyatakan kelayakan. Penggunaan Codex di sini mencakup pembuatan kode dan bahan kompetisi, lebih luas dari contoh alat bantu yang tercantum dalam panduan. Jangan menandatangani klaim yang tidak sesuai dengan kontribusi sebenarnya.
 
-**Draf pengungkapan** — Kami menggunakan OpenAI Codex untuk eksplorasi gagasan, rancangan, pembuatan kode antarmuka dan backend, integrasi CLI dan MCP, pengujian serta penyusunan draf dokumentasi dan materi presentasi. Aplikasi menyediakan integrasi Gemini untuk pemanggilan alat dan mode aturan lokal untuk pengujian. Data PasarKita merupakan data sintetis. Lengkapi uraian kontribusi masing-masing anggota berdasarkan pekerjaan sebenarnya.
+**Draf pengungkapan** — Kami menggunakan OpenAI Codex untuk eksplorasi gagasan, rancangan, pembuatan kode antarmuka dan backend, integrasi CLI dan MCP, pengujian serta penyusunan draf dokumentasi dan materi presentasi. Aplikasi menyediakan integrasi Gemini untuk pemanggilan alat dan mode aturan lokal untuk pengujian. Agen Gemini menerima aturan, judul, lokasi berkas dan nomor baris yang telah disamarkan untuk temuan yang diminta; rujukan sumber tidak dikirim. Data PasarKita merupakan data sintetis. Lengkapi uraian kontribusi masing-masing anggota berdasarkan pekerjaan sebenarnya.
 
 Gunakan [formulir orisinalitas resmi](https://ipb.link/orisinalitas-tech-league). Ketua menandatangani setelah pemeriksaan. Batas PDF 2 MB.
 

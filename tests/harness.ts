@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import app from "../apps/api/index.ts";
-export function harness() {
+export function harness(env: object = {}) {
   const db = new DatabaseSync(":memory:");
   db.exec(readFileSync("migrations/0001.sql", "utf8"));
   const DB = {
@@ -19,8 +19,11 @@ export function harness() {
     },
   };
   const uploads = new Map();
-  const REPORTS = {
-    put: (key: string, value: string) => uploads.set(key, value),
+  const bindings = {
+    DB,
+    REPORTS: { put: (key: string, value: string) => uploads.set(key, value) },
+    LIMIT: { limit: async () => ({ success: true }) },
+    ...env,
   };
   function browser() {
     let cookie = "";
@@ -35,12 +38,12 @@ export function harness() {
             ...(key ? { authorization: "Bearer " + key } : { cookie }),
           },
         },
-        { DB, REPORTS, LIMIT: { limit: async () => ({ success: true }) } },
+        bindings,
       );
       if (res.headers.has("set-cookie"))
         cookie = res.headers.get("set-cookie")!.split(";")[0];
       return res;
     };
   }
-  return { browser, uploads };
+  return { browser, uploads, app, bindings };
 }
