@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { clean, compare, levels, type Finding } from "../reports/index.ts";
+import { clean, compare, levels, redact, type Finding } from "../reports/index.ts";
 export type Prior = {
   id: string;
   rule: string;
@@ -68,8 +68,9 @@ export function aliases(findings: Finding[]) {
       "(?<![\\w-])(?:" + known.map(escape).join("|") + ")(?![\\w-])",
       "g",
     );
+  // Known paths first, so a long file name becomes an alias and not "[redacted]".
   const hide = (s: string) =>
-    (pattern ? s.replace(pattern, (name) => names.get(name)!) : s)
+    redact(pattern ? s.replace(pattern, (name) => names.get(name)!) : s)
       // Anything else joined by slashes, with or without an extension.
       .replace(/(?:\b[a-z]:)?[\w.@~+%-]*(?:[\\/]+[\w.@~+%-]+)+[\\/]*/gi, "[path]");
   const restore = (s: string, show: (path: string) => string) =>

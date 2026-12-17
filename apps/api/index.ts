@@ -5,12 +5,13 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import before from "../../fixtures/before.json" with { type: "json" };
 import after from "../../fixtures/after.json" with { type: "json" };
-import { align, parse, compare } from "../../packages/reports/index.ts";
+import { align, parse, compare, redact } from "../../packages/reports/index.ts";
 import { analyze, type Settings } from "../../packages/agent/index.ts";
 import { verifyFixes } from "../../packages/agent/verify.ts";
 import { ask } from "../../packages/agent/ask.ts";
 import type { Prior } from "../../packages/agent/tools.ts";
 import type { State, Decision } from "../../packages/shared/state.ts";
+import { allowed } from "../../packages/policy/index.ts";
 import { genesis, seal, sha256 as digest } from "../../packages/shared/seal.ts";
 export type Env = Settings & {
   LIMIT: RateLimit;
@@ -159,6 +160,12 @@ app.all("/api/:action", async (c) => {
         head: string | null;
       }>());
   if (!row) throw new HTTPException(401, { message: "This workspace session has expired." });
+  if (!allowed(auth ? "client" : "owner", action)) {
+    if (!auth) throw bad();
+    throw new HTTPException(403, {
+      message: action === "ask" ? "Agent chat is only available on the web." : "Decisions can only be made on the web.",
+    });
+  }
   const { id, version } = row;
   const data: State = JSON.parse(row.data);
   if (action === "state" && c.req.method === "GET") {
@@ -182,10 +189,6 @@ app.all("/api/:action", async (c) => {
     return c.json({ entries: results, state: row.data });
   }
   if (c.req.method !== "POST") throw bad();
-  if (auth && !["import", "analyze", "compare", "verify"].includes(action))
-    throw new HTTPException(403, {
-      message: action === "ask" ? "Agent chat is only available on the web." : "Decisions can only be made on the web.",
-    });
   const body = await c.req.json().catch(() => {
     throw bad();
   });
@@ -273,9 +276,7 @@ app.all("/api/:action", async (c) => {
       data.verification.trace.join(" → ");
   } else if (action === "ask") {
     if (!c.env.GEMINI_API_KEY) throw bad("Agent chat needs a Gemini key.");
-    const { question } = z
-      .object({ question: z.string().trim().min(1).max(500) })
-      .parse({ question: body.question });
+    const question = z.string().trim().min(1).max(500).parse(body.question);
     const message = await ask(question, data.chat ?? [], data.findings, c.env, {
       demo: data.demo,
       prior: prior(data),
@@ -284,7 +285,7 @@ app.all("/api/:action", async (c) => {
       throw new HTTPException(503, { message: "The agent did not answer. Try again." });
     });
     data.chat = [...(data.chat ?? []), message].slice(-20);
-    event = "Question to the agent · " + question.slice(0, 80);
+    event = "Question to the agent · " + message.question.slice(0, 80);
   } else if (action === "decide") {
     const input = z
       .object({
@@ -317,9 +318,9 @@ app.all("/api/:action", async (c) => {
         " " +
         input.status +
         (decision.ticket ? " as " + decision.ticket : ""),
-      input.owner,
-      input.action,
-      input.check,
+      redact(input.owner),
+      redact(input.action),
+      redact(input.check),
       data.report,
     ].join(" · ");
   } else if (action === "ticket") {

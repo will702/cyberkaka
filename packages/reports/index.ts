@@ -47,13 +47,26 @@ export type Finding = {
   conflict: boolean;
 };
 export const levels = ["error", "warning", "note", "none", "unknown"];
+const secrets = new RegExp(
+  [
+    /-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*-----|$)/,
+    /\b[a-z][a-z0-9+.-]*:\/\/[^\s/@]+@/, // credentials in a URL
+    /bearer\s+\S+/,
+    /(?:password|passwd|secret|token|api[_-]?key)["']?\s*[:=]\s*\S+/,
+    /\beyJ[\w-]+\.[\w-]+(?:\.[\w-]*)?/, // JWT
+    /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/,
+    /\b(?:sk|rk|pk|gh[a-z]|github_pat|glpat|xox[a-z])[-_][\w-]{10,}/,
+    /[\w.+-]+@[\w.-]+/,
+    /[\w-]{28,}/,
+  ]
+    .map((r) => r.source)
+    .join("|"),
+  "gi",
+);
+/** Remove what looks like a secret or an email. It works by pattern, so it can miss. */
+export const redact = (s: string) => s.replace(secrets, "[redacted]");
 export function clean(s: string) {
-  const out = s
-    .replace(
-      /(?:bearer\s+|(?:password|secret|token|api[_-]?key)\s*[:=]\s*)\S+|[\w.+-]+@[\w.-]+|[\w-]{28,}/gi,
-      "[redacted]",
-    )
-    .replace(/[\x00-\x1f\u202a-\u202e]/g, " ");
+  const out = redact(s).replace(/[\x00-\x1f\u202a-\u202e]/g, " ");
   // Cut between words, so half a path or secret never survives.
   return out.length > 180 ? out.slice(0, 180).replace(/\s\S*$/, "") : out;
 }

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Finding } from "../reports/index.ts";
+import { redact, type Finding } from "../reports/index.ts";
 import { categories, cwes, knowledge } from "./knowledge.ts";
 import {
   attempt,
@@ -307,7 +307,7 @@ export async function analyze(
   }
   return {
     id: crypto.randomUUID(),
-    goal,
+    goal: redact(goal),
     mode: local ? "Local rules" : "Gemini",
     trace: s.trace,
     drafts,

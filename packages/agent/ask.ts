@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { compare, type Finding } from "../reports/index.ts";
+import { compare, redact, type Finding } from "../reports/index.ts";
 import { attempt, refuse, session, type Context } from "./tools.ts";
 import { loop, type Settings, type Usage } from "./loop.ts";
 export type Message = {
@@ -88,7 +88,7 @@ export async function ask(
   usage = out.usage;
   return {
     id: crypto.randomUUID(),
-    question,
+    question: redact(question),
     answer: answer.text,
     cites: answer.cites,
     created: new Date().toISOString(),
