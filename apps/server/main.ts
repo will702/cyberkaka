@@ -29,6 +29,7 @@ const env: Env = {
   ),
   GEMINI_API_KEY: process.env.GEMINI_API_KEY || undefined,
   GEMINI_MODEL: process.env.GEMINI_MODEL || undefined,
+  GEMINI_THINKING: process.env.GEMINI_THINKING || undefined,
 };
 
 // Header keamanan dari apps/web/public/_headers (sumber yang sama dengan Cloudflare).

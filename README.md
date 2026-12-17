@@ -128,15 +128,21 @@ Migrasi di `migrations/` diterapkan otomatis saat server mulai. Ruang kedaluwars
 
 ## Mesin analisis
 
-Tanpa kunci, demo menggunakan aturan deterministik yang ditandai di layar. Untuk penilaian agen AI, isi berkas lokal `.dev.vars` yang diabaikan Git dengan `GEMINI_API_KEY` dan opsional `GEMINI_MODEL` (bawaan `gemini-2.5-flash`). Pilih model yang tersedia di akun dan mendukung pemanggilan fungsi. Mulai ulang Wrangler. Uji dengan kunci valid sebelum merekam. Kegagalan model menghentikan analisis.
+Tanpa kunci, demo menggunakan aturan deterministik yang ditandai di layar. Untuk penilaian agen AI, isi berkas lokal `.dev.vars` yang diabaikan Git dengan `GEMINI_API_KEY` dan opsional `GEMINI_MODEL` (bawaan `gemini-2.5-flash`) serta `GEMINI_THINKING` (anggaran token penalaran; tanpa ini memakai bawaan model). Pilih model yang tersedia di akun dan mendukung pemanggilan fungsi. Mulai ulang Wrangler. Uji dengan kunci valid sebelum merekam.
 
-Gemini memilih urutan panggilan alat dan prioritas berdasarkan konteks, tingkat laporan, jumlah referensi, dan konflik. Model menerima ID internal serta metadata terbatas. Judul, lokasi berkas dan isi laporan pengguna tidak dikirim. Backend memeriksa ID dan bukti, lalu mengisi rancangan tindakan dari panduan demo atau templat umum. Untuk laporan pengguna, sesuaikan tindakan saat meninjau. Hasil ini tidak membuktikan adanya kerentanan maupun keberhasilan perbaikan.
+Agen Gemini memanggil alat bertahap: konteks proyek, inventaris temuan, bukti untuk temuan yang dipilih, keputusan manusia sebelumnya, lalu usulan dan catatan penundaan. Tujuan analisis bisa dipilih atau ditulis bebas hingga 300 karakter; batas usulan diatur 3–20. Setiap usulan berisi penanggung jawab, tindakan, kriteria penerimaan, alasan prioritas, serta perkiraan kategori OWASP, CWE dari daftar tetap dan tingkat keyakinan. Temuan yang tidak diusulkan dicatat sebagai ditunda beserta alasannya; catatan ini bukan keputusan.
+
+Model menerima ID, tingkat, aturan dan judul yang telah disamarkan untuk seluruh temuan, serta alat, lokasi berkas dan nomor baris yang telah disamarkan hanya untuk temuan yang diminta lewat alat bukti. Referensi sumber tidak dikirim. Server menolak ID yang belum diperiksa, CWE di luar daftar dan jumlah usulan yang tidak sesuai di ruang demo; penolakan dikembalikan ke model untuk diperbaiki dalam batas 12 langkah dan 90 detik. Satu kegagalan jaringan dicoba ulang sekali. Jika model gagal total, analisis berhenti dan keputusan sebelumnya tetap tersimpan. Hasil sebagian ditandai. Penggunaan token tercatat pada jejak. Hasil ini tidak membuktikan adanya kerentanan maupun keberhasilan perbaikan.
+
+Setelah laporan lanjutan dimuat, **Minta agen menilai perbaikan** meminta agen menilai setiap temuan yang hilang, bertahan atau baru: kemungkinan diperbaiki, perlu pemindaian ulang, masih terlihat atau temuan baru. Penilaian ini saran; status tiket hanya berubah lewat tombol konfirmasi di web. Tanpa kunci, pembanding memakai aturan lokal yang konservatif.
+
+**Tanya agen** menyediakan tanya jawab tentang laporan aktif di web. Jawaban ditulis dalam bahasa Indonesia dan boleh merujuk temuan yang sudah diperiksa agen; rujukan ditampilkan sebagai tautan ke bukti. Dua puluh pesan terakhir disimpan per ruang dan dihapus saat laporan baru diimpor.
 
 ## Format dan batas data
 
 Gunakan data sintetis yang telah disamarkan. Lihat [contoh awal](fixtures/before.json) dan [lanjutan](fixtures/after.json). Dukungan SARIF 2.1.0 dibatasi hingga 8 runs, 200 hasil dan 1 MiB per permintaan JSON termasuk pembungkus. Setiap hasil memerlukan ruleId, message.text, satu locations[].physicalLocation.artifactLocation.uri dan nama alat pada run. Kunci kelompok memadukan alat, aturan, lokasi dan primaryLocationLineHash bila tersedia. Alternatifnya memakai nomor baris dan pesan. Bandingkan laporan dengan cakupan yang sama. Perubahan jalur atau format dapat menghasilkan perbedaan semu.
 
-Satu ruang demo menyimpan satu laporan aktif dan satu pembanding. R2 menyimpan salinan terstruktur dengan penyamaran dasar. D1 menyimpan keadaan, keputusan dan riwayat. Kuki merupakan akses pemilik ruang demo, tanpa pengelolaan identitas organisasi. Kedaluwarsa membatasi akses, data tersimpan hingga dibersihkan operator. Jangan gunakan data pelanggan. Batasi biaya model di akun penyedia sebelum membuka demo.
+Satu ruang demo menyimpan satu laporan aktif dan satu pembanding. R2 menyimpan salinan terstruktur dengan penyamaran dasar. D1 menyimpan keadaan, keputusan, penolakan terakhir (maksimal 50) dan riwayat. Kuki merupakan akses pemilik ruang demo, tanpa pengelolaan identitas organisasi. Kedaluwarsa membatasi akses, data tersimpan hingga dibersihkan operator. Jangan gunakan data pelanggan. Batasi biaya model di akun penyedia sebelum membuka demo.
 
 ## CLI dan MCP
 
@@ -149,13 +155,14 @@ export CYBERKAKA_KEY
 node apps/cli/main.ts login
 unset CYBERKAKA_KEY
 node apps/cli/main.ts import fixtures/before.json
-node apps/cli/main.ts analyze
+node apps/cli/main.ts analyze "utamakan data pelanggan" --max 5
 node apps/cli/main.ts findings
 node apps/cli/main.ts tickets
 node apps/cli/main.ts compare fixtures/before.json fixtures/after.json
+node apps/cli/main.ts scan --target . --import
 ```
 
-Login menyimpan konfigurasi di ~/.cyberkaka.json dengan izin 0600. Perbandingan dua berkas berjalan lokal. Impor melalui CLI menggantikan laporan aktif seperti impor web. Untuk nama perintah singkat, jalankan `npm link` dari akar proyek.
+Login menyimpan konfigurasi di ~/.cyberkaka.json dengan izin 0600. Perbandingan dua berkas berjalan lokal. Impor melalui CLI menggantikan laporan aktif seperti impor web. `analyze` menerima tujuan bebas dan `--max n` untuk batas usulan. `verify` menjalankan penilaian perbaikan setelah laporan lanjutan dimuat. `scan` menjalankan pemindai lokal yang terpasang (semgrep, trivy, npm audit), mengubah keluarannya menjadi SARIF CyberKaka dengan maksimal 200 entri, menyimpan `scan-<waktu>.sarif` dan, dengan `--import` atau `--follow-up`, mengunggahnya sebagai laporan aktif atau pembanding. Pemindai dipanggil tanpa shell dengan batas 180 detik; Semgrep memakai `--metrics=off`. Konverter mengikuti format SARIF Semgrep dan Trivy yang terdokumentasi, jadi cocokkan dengan keluaran versi Anda. Untuk nama perintah singkat, jalankan `npm link` dari akar proyek.
 
 Tambahkan server stdio ke klien MCP dengan jalur absolut instalasi Anda.
 
@@ -163,7 +170,7 @@ Tambahkan server stdio ke klien MCP dengan jalur absolut instalasi Anda.
 {"mcpServers":{"cyberkaka":{"command":"node","args":["/absolute/path/cyberkaka/apps/mcp/main.ts"]}}}
 ```
 
-Alat baca meliputi list_projects, list_findings, get_finding_evidence, summarize_security_status, compare_reports. draft_remediation_plan menjalankan analisis dan menyimpan usulan. Klien tidak bisa memberi persetujuan. Perlakukan teks laporan sebagai data yang tidak dipercaya.
+Alat baca meliputi list_projects, list_findings, get_finding_evidence, get_proposals, get_decisions, summarize_security_status dan compare_reports. draft_remediation_plan menjalankan analisis dengan tujuan dan batas usulan opsional, verify_fixes menjalankan penilaian perbaikan, dan import_report mengunggah berkas SARIF lokal sebagai laporan aktif atau pembanding. Sumber daya `cyberkaka://report/findings`, `proposals` dan `decisions` serta prompt `triage_release` tersedia untuk klien. Klien tidak bisa memberi persetujuan; tanya agen hanya ada di web. Perlakukan teks laporan sebagai data yang tidak dipercaya.
 
 ## Pengujian dan penerapan
 

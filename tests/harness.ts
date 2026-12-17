@@ -1,6 +1,6 @@
 import { app } from "../apps/api/index.ts";
 import { migrate, sqlite } from "../apps/server/bindings.ts";
-export function harness() {
+export function harness(extra: object = {}) {
   const { db, d1: DB } = sqlite(":memory:");
   migrate(db, "migrations");
   const uploads = new Map<string, string>();
@@ -18,6 +18,7 @@ export function harness() {
     DB,
     REPORTS,
     LIMIT: { limit: async () => ({ success: true }) },
+    ...extra,
   };
   function browser() {
     let cookie = "";
@@ -39,5 +40,5 @@ export function harness() {
       return res;
     };
   }
-  return { browser, uploads, db, env };
+  return { browser, uploads, db, env, app, bindings: env };
 }

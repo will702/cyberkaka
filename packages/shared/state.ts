@@ -1,5 +1,7 @@
 import type { Finding } from "../reports/index.ts";
 import type { Run, Draft } from "../agent/index.ts";
+import type { Verification } from "../agent/verify.ts";
+import type { Message } from "../agent/ask.ts";
 export type Decision = Draft & {
   status: "approved" | "rejected";
   ticket?: string;
@@ -11,7 +13,10 @@ export type State = {
   findings: Finding[];
   run?: Run;
   decisions: Decision[];
+  rejections?: (Decision & { rule: string; title: string; report: string })[];
   after?: Finding[];
+  verification?: Verification;
+  chat?: Message[];
   tickets: (Decision & { finding: Finding; report: string; done: boolean })[];
 };
 export type View = State & {

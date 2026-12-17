@@ -12,6 +12,7 @@ services:
       TRUST_PROXY: "1"
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-}
+      GEMINI_THINKING: ${GEMINI_THINKING:-}
       RATE_LIMIT: ${RATE_LIMIT:-30}
       RATE_PERIOD: ${RATE_PERIOD:-60}
     volumes:

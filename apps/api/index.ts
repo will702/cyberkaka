@@ -7,6 +7,9 @@ import before from "../../fixtures/before.json" with { type: "json" };
 import after from "../../fixtures/after.json" with { type: "json" };
 import { parse, compare } from "../../packages/reports/index.ts";
 import { analyze, type Settings } from "../../packages/agent/index.ts";
+import { verifyFixes } from "../../packages/agent/verify.ts";
+import { ask } from "../../packages/agent/ask.ts";
+import type { Prior } from "../../packages/agent/tools.ts";
 import type { State, Decision } from "../../packages/shared/state.ts";
 export type Env = Settings & {
   LIMIT: RateLimit;
@@ -23,6 +26,48 @@ const digest = async (s: string) =>
   ).join("");
 const bad = (message = "Permintaan tidak valid.") =>
   new HTTPException(400, { message });
+const prior = (d: State): Prior[] => [
+  ...d.tickets.map(
+    (t): Prior => ({
+      id: t.finding.id,
+      rule: t.finding.rule,
+      title: t.finding.title,
+      status: t.status,
+      owner: t.owner,
+      action: t.action,
+      check: t.check,
+      ticket: t.ticket,
+      done: t.done,
+    }),
+  ),
+  ...d.decisions.flatMap((v): Prior[] => {
+    const f = d.findings.find((x) => x.id === v.id);
+    return f && !v.ticket
+      ? [
+          {
+            id: f.id,
+            rule: f.rule,
+            title: f.title,
+            status: v.status,
+            owner: v.owner,
+            action: v.action,
+            check: v.check,
+          },
+        ]
+      : [];
+  }),
+  ...(d.rejections ?? []).map(
+    (r): Prior => ({
+      id: r.id,
+      rule: r.rule,
+      title: r.title,
+      status: r.status,
+      owner: r.owner,
+      action: r.action,
+      check: r.check,
+    }),
+  ),
+];
 const scope = "ck_session";
 app.use(
   "/api/*",
@@ -111,8 +156,10 @@ app.all("/api/:action", async (c) => {
     return c.json({ ...data, version, ai: !!c.env.GEMINI_API_KEY, history });
   }
   if (c.req.method !== "POST") throw bad();
-  if (auth && !["import", "analyze", "compare"].includes(action))
-    throw new HTTPException(403, { message: "Perlu persetujuan di web." });
+  if (auth && !["import", "analyze", "compare", "verify"].includes(action))
+    throw new HTTPException(403, {
+      message: action === "ask" ? "Tanya agen hanya di web." : "Perlu persetujuan di web.",
+    });
   const body = await c.req.json().catch(() => {
     throw bad();
   });
@@ -144,10 +191,13 @@ app.all("/api/:action", async (c) => {
       data.report = report;
       delete data.run;
       delete data.after;
+      delete data.verification;
       data.decisions = [];
+      data.chat = [];
       event = "Impor · " + report + " · " + findings.length + " temuan";
     } else {
       data.after = findings;
+      delete data.verification;
       event =
         "Bandingkan · " +
         report +
@@ -158,21 +208,56 @@ app.all("/api/:action", async (c) => {
   } else if (action === "analyze") {
     if (data.decisions.length)
       throw bad("Impor laporan baru untuk memulai analisis berikutnya.");
-    const goal = z
-      .enum(["Prioritaskan risiko rilis", "Periksa bukti yang berbeda"])
-      .parse(body.goal ?? "Prioritaskan risiko rilis");
-    const list = goal.startsWith("Periksa")
-      ? [...data.findings].sort(
-          (a, b) => Number(b.conflict) - Number(a.conflict),
-        )
-      : data.findings;
-    data.run = await analyze(list, goal, c.env, data.demo).catch(() => {
+    const input = z
+      .object({
+        goal: z.string().trim().min(1).max(300).optional(),
+        maxProposals: z.number().int().min(1).max(20).optional(),
+      })
+      .parse({ goal: body.goal, maxProposals: body.maxProposals });
+    const goal = input.goal ?? "Prioritaskan risiko rilis";
+    const list =
+      goal === "Periksa bukti yang berbeda"
+        ? [...data.findings].sort(
+            (a, b) => Number(b.conflict) - Number(a.conflict),
+          )
+        : data.findings;
+    data.run = await analyze(list, goal, c.env, {
+      demo: data.demo,
+      prior: prior(data),
+      maxProposals: input.maxProposals ?? 3,
+    }).catch(() => {
       throw new HTTPException(503, {
         message:
           "Analisis gagal. Coba lagi. Keputusan sebelumnya tetap tersimpan.",
       });
     });
     event = data.run.mode + " · " + data.run.trace.join(" → ");
+  } else if (action === "verify") {
+    if (!data.after) throw bad("Muat laporan lanjutan terlebih dahulu.");
+    data.verification = await verifyFixes(data.findings, data.after, c.env, {
+      demo: data.demo,
+      prior: prior(data),
+    }).catch(() => {
+      throw new HTTPException(503, { message: "Verifikasi gagal. Coba lagi." });
+    });
+    event =
+      data.verification.mode +
+      " verifikasi · " +
+      data.verification.trace.join(" → ");
+  } else if (action === "ask") {
+    if (!c.env.GEMINI_API_KEY) throw bad("Tanya agen memerlukan Gemini.");
+    const { question } = z
+      .object({ question: z.string().trim().min(1).max(500) })
+      .parse({ question: body.question });
+    const message = await ask(question, data.chat ?? [], data.findings, c.env, {
+      demo: data.demo,
+      prior: prior(data),
+      after: data.after,
+    }).catch(() => {
+      throw new HTTPException(503, { message: "Agen tidak menjawab. Coba lagi." });
+    });
+    data.chat = [...(data.chat ?? []), message].slice(-20);
+    event = "Tanya agen · " + question.slice(0, 80);
   } else if (action === "decide") {
     const input = z
       .object({
@@ -186,14 +271,18 @@ app.all("/api/:action", async (c) => {
     const draft = data.run?.drafts.find((d) => d.id === input.id);
     if (!draft || data.decisions.some((d) => d.id === input.id)) throw stale();
     const decision: Decision = { ...draft, ...input };
+    const f = data.findings.find((f) => f.id === input.id)!;
     if (input.status === "approved") {
       decision.ticket = "TK-" + (data.tickets.length + 1);
-      data.tickets.push({
+      data.tickets.push({ ...decision, report: data.report, finding: f, done: false });
+    } else {
+      (data.rejections ??= []).push({
         ...decision,
+        rule: f.rule,
+        title: f.title,
         report: data.report,
-        finding: data.findings.find((f) => f.id === input.id)!,
-        done: false,
       });
+      if (data.rejections.length > 50) data.rejections.shift();
     }
     data.decisions.push(decision);
     event = [
