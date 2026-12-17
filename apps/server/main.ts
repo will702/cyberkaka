@@ -7,7 +7,7 @@ import { Hono } from "hono";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { app, purge, type Env } from "../api/index.ts";
-import { folder, limiter, migrate, sqlite } from "./bindings.ts";
+import { folder, limiter, migrate, pinnedFetch, sqlite } from "./bindings.ts";
 
 const port = Number(process.env.PORT ?? 8787);
 const host = process.env.HOST ?? "127.0.0.1";
@@ -30,6 +30,9 @@ const env: Env = {
   GEMINI_API_KEY: process.env.GEMINI_API_KEY || undefined,
   GEMINI_MODEL: process.env.GEMINI_MODEL || undefined,
   GEMINI_THINKING: process.env.GEMINI_THINKING || undefined,
+  XENON_SECRET: process.env.XENON_SECRET || undefined,
+  XENON_FEATURES: process.env.XENON_FEATURES || undefined,
+  EGRESS: pinnedFetch,
 };
 
 // Header keamanan dari apps/web/public/_headers (sumber yang sama dengan Cloudflare).

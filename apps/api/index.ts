@@ -6,13 +6,16 @@ import { z } from "zod";
 import before from "../../fixtures/before.json" with { type: "json" };
 import after from "../../fixtures/after.json" with { type: "json" };
 import { align, parse, compare, redact } from "../../packages/reports/index.ts";
-import { analyze, type Settings } from "../../packages/agent/index.ts";
+import { coverage } from "../../packages/reports/coverage.ts";
+import { missing, probe, ProviderError } from "../../packages/providers/index.ts";
+import { analyze } from "../../packages/agent/index.ts";
 import { verifyFixes } from "../../packages/agent/verify.ts";
 import { ask } from "../../packages/agent/ask.ts";
 import type { Prior } from "../../packages/agent/tools.ts";
 import type { State, Decision } from "../../packages/shared/state.ts";
 import { allowed } from "../../packages/policy/index.ts";
 import { genesis, seal, sha256 as digest } from "../../packages/shared/seal.ts";
+import { choose, connect, forget, type Settings } from "./engine.ts";
 export type Env = Settings & {
   LIMIT: RateLimit;
   DB: D1Database;
@@ -66,6 +69,34 @@ const prior = (d: State): Prior[] => [
   ),
 ];
 const scope = "xenon_session";
+/** A run that failed. Provider errors carry fixed text, so they are safe to show. */
+const failed = (message: string) => (cause: unknown) => {
+  if (cause instanceof HTTPException) throw cause;
+  throw new HTTPException(503, {
+    message: cause instanceof ProviderError ? cause.message + " " + message : message,
+  });
+};
+/** One model run at a time per workspace, so limits cannot be multiplied. */
+async function leased<T>(db: D1Database, space: string, run: () => Promise<T>): Promise<T> {
+  const holder = crypto.randomUUID(),
+    now = Date.now();
+  // Longer than any run may take, so one that crashed frees itself.
+  const lease = await db
+    .prepare(
+      "INSERT INTO leases(space,holder,expires) VALUES(?,?,?) ON CONFLICT(space) DO UPDATE SET holder=excluded.holder,expires=excluded.expires WHERE leases.expires<?",
+    )
+    .bind(space, holder, now + 180000, now)
+    .run();
+  if (!lease.meta.changes)
+    throw new HTTPException(409, { message: "The agent is already working in this workspace." });
+  try {
+    return await run();
+  } finally {
+    await db.prepare("DELETE FROM leases WHERE space=? AND holder=?").bind(space, holder).run();
+  }
+}
+const by = (run: { mode: string; model?: string }) =>
+  run.mode + (run.model ? " " + run.model : "");
 app.use(
   "/api/*",
   bodyLimit({
@@ -137,6 +168,7 @@ app.post("/api/session", async (c) => {
     path: "/",
     maxAge: 2592000,
   });
+  forget(c);
   return c.json({ ok: true });
 });
 app.all("/api/:action", async (c) => {
@@ -163,11 +195,15 @@ app.all("/api/:action", async (c) => {
   if (!allowed(auth ? "client" : "owner", action)) {
     if (!auth) throw bad();
     throw new HTTPException(403, {
-      message: action === "ask" ? "Agent chat is only available on the web." : "Decisions can only be made on the web.",
+      message:
+        action === "ask"
+          ? "Agent chat is only available on the web."
+          : "Decisions and settings can only be changed on the web.",
     });
   }
   const { id, version } = row;
   const data: State = JSON.parse(row.data);
+  const { engine, view } = await choose(c, id, data, !!auth, action === "probe");
   if (action === "state" && c.req.method === "GET") {
     const history = (
       await db
@@ -177,7 +213,7 @@ app.all("/api/:action", async (c) => {
         .bind(id)
         .all()
     ).results;
-    return c.json({ ...data, version, ai: !!c.env.GEMINI_API_KEY, history });
+    return c.json({ ...data, version, ai: !!engine, engine: view, history });
   }
   if (action === "proof" && c.req.method === "GET") {
     const { results } = await db
@@ -193,21 +229,42 @@ app.all("/api/:action", async (c) => {
     throw bad();
   });
   if (!body || typeof body !== "object") throw bad();
+  const work = <T>(run: () => Promise<T>) => (engine ? leased(db, id, run) : run());
   const stale = () =>
     new HTTPException(409, {
       message: "This workspace changed somewhere else. Reload to see the latest version.",
     });
   if (body.version !== version) throw stale();
   let event = "",
-    key: string | undefined;
+    key: string | undefined,
+    commit: (() => void) | undefined;
+  if (view.blocked && ["analyze", "verify", "ask", "probe"].includes(action))
+    throw bad(view.blocked);
   if (action === "key") {
     key = crypto.randomUUID();
     event = "Client key replaced";
+  } else if (action === "connect") {
+    ({ event, commit } = await connect(c, id, data, body));
+  } else if (action === "disconnect") {
+    if (!data.connection) throw bad();
+    delete data.connection;
+    commit = () => forget(c);
+    event = "Model disconnected";
+  } else if (action === "probe") {
+    if (!engine || view.source !== "own") throw bad("Connect a model first.");
+    const tested = await work(() => probe(engine, AbortSignal.timeout(90000)));
+    data.connection!.tested = tested;
+    event =
+      "Connection test " +
+      (tested.error || missing(tested).length ? "failed" : "passed") +
+      " · " +
+      view.name +
+      " " +
+      view.model;
   } else if (action === "import" || action === "compare") {
     const demo = body.demo === true;
-    const findings = await parse(
-      demo ? (action === "import" ? before : after) : body.report,
-    ).catch(() => {
+    const raw = demo ? (action === "import" ? before : after) : body.report;
+    const findings = await parse(raw).catch(() => {
       throw bad(
         "Use a SARIF 2.1.0 report with at most 8 runs and 200 results.",
       );
@@ -220,12 +277,14 @@ app.all("/api/:action", async (c) => {
       data.report = report;
       delete data.run;
       delete data.after;
+      delete data.coverage;
       delete data.verification;
       data.decisions = [];
       data.chat = [];
       event = "Report imported · " + findings.length + " findings · " + report;
     } else {
       data.after = align(data.findings, findings);
+      data.coverage = coverage(raw, compare(data.findings, findings).missing);
       delete data.verification;
       event =
         "Follow-up loaded · " +
@@ -249,41 +308,34 @@ app.all("/api/:action", async (c) => {
             (a, b) => Number(b.conflict) - Number(a.conflict),
           )
         : data.findings;
-    data.run = await analyze(list, goal, c.env, {
+    data.run = await work(() => analyze(list, goal, engine, {
       demo: data.demo,
       prior: prior(data),
       maxProposals: input.maxProposals ?? 3,
-    }).catch(() => {
-      throw new HTTPException(503, {
-        message:
-          "The analysis failed. Try again. Earlier decisions are still saved.",
-      });
-    });
+    })).catch(failed("The analysis failed. Earlier decisions are still saved."));
     event =
-      "Analysis by " + data.run.mode + " · " + data.run.trace.join(" → ");
+      "Analysis by " + by(data.run) + " · " + data.run.trace.join(" → ");
   } else if (action === "verify") {
     if (!data.after) throw bad("Load a follow-up report first.");
-    data.verification = await verifyFixes(data.findings, data.after, c.env, {
+    const { after } = data;
+    data.verification = await work(() => verifyFixes(data.findings, after, engine, {
       demo: data.demo,
       prior: prior(data),
-    }).catch(() => {
-      throw new HTTPException(503, { message: "The fix check failed. Try again." });
-    });
+      coverage: data.coverage,
+    })).catch(failed("The fix check failed."));
     event =
       "Fix check by " +
-      data.verification.mode +
+      by(data.verification) +
       " · " +
       data.verification.trace.join(" → ");
   } else if (action === "ask") {
-    if (!c.env.GEMINI_API_KEY) throw bad("Agent chat needs a Gemini key.");
+    if (!engine) throw bad("Agent chat needs a model. Add one in Connect.");
     const question = z.string().trim().min(1).max(500).parse(body.question);
-    const message = await ask(question, data.chat ?? [], data.findings, c.env, {
+    const message = await work(() => ask(question, data.chat ?? [], data.findings, engine, {
       demo: data.demo,
       prior: prior(data),
       after: data.after,
-    }).catch(() => {
-      throw new HTTPException(503, { message: "The agent did not answer. Try again." });
-    });
+    })).catch(failed("The agent did not answer."));
     data.chat = [...(data.chat ?? []), message].slice(-20);
     event = "Question to the agent · " + message.question.slice(0, 80);
   } else if (action === "decide") {
@@ -357,6 +409,7 @@ app.all("/api/:action", async (c) => {
     )
     .run();
   if (!update.meta.changes) throw stale();
+  commit?.();
   return c.json({ ok: true, key });
 });
 app.onError((e, c) => {
@@ -385,6 +438,7 @@ export async function purge(
       cursor = page.truncated ? page.cursor : undefined;
     } while (cursor);
     await env.DB.prepare("DELETE FROM history WHERE space=?").bind(id).run();
+    await env.DB.prepare("DELETE FROM leases WHERE space=?").bind(id).run();
     await env.DB.prepare("DELETE FROM spaces WHERE id=? AND expires<=?")
       .bind(id, now)
       .run();

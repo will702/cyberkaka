@@ -1,5 +1,8 @@
 import { app } from "../apps/api/index.ts";
 import { migrate, sqlite } from "../apps/server/bindings.ts";
+import type { Engine } from "../packages/providers/index.ts";
+/** Not in the model table, so its price is unknown. */
+export const model: Engine = { provider: "gemini", model: "gemini-test", key: "fake" };
 export function harness(extra: object = {}) {
   const { db, d1: DB } = sqlite(":memory:");
   migrate(db, "migrations");
