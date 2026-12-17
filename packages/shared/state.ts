@@ -36,7 +36,9 @@ export type View = State & {
     /** Why a chosen model cannot run now. Xenon never swaps in another one. */
     blocked?: string;
     /** What this server lets the owner set up. */
-    allows: { own: boolean; custom: boolean };
+    allows: { own: boolean; custom: boolean; save: boolean };
+    /** The key is stored with the account, not only in this browser. */
+    saved?: boolean;
   };
   history: { version: number; event: string; created: string; hash: string | null }[];
 };

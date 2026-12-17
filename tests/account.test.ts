@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { purge } from "../apps/api/index.ts";
 import { verifyChain, type Entry } from "../packages/shared/seal.ts";
+import { fake } from "./fakes.ts";
 import { harness, jar } from "./harness.ts";
 import { passkey } from "./passkey.ts";
 const origin = "http://localhost";
@@ -150,4 +151,48 @@ it("keeps guests and client keys out of account actions, and stays off unless co
     expect((await web.go("account/signin-options", {})).status).toBe(400);
     expect((await web.go("state")).status).toBe(200);
   }
+});
+it("saves a model key for an account only, encrypted, and lets its client key use it", async () => {
+  const secret = "sk-test-KEY0123456789",
+    own = { XENON_FEATURES: "accounts,providers", XENON_SECRET: "s".repeat(32), XENON_ORIGIN: origin };
+  const h = harness(own),
+    guest = jar(h),
+    choice = { provider: "anthropic", model: "claude-opus-5-5", key: secret, save: "on" };
+  await guest.go("session", {});
+  expect((await guest.go("connect", { version: 0, ...choice })).status).toBe(401);
+  const { web, key } = await member(h);
+  later(11 * 60000);
+  try {
+    expect((await web.go("connect", { version: 1, ...choice })).status).toBe(403);
+    await signIn(web, key);
+    expect((await web.go("connect", { version: 1, ...choice })).status).toBe(200);
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(web.cookies.has("xenon_model")).toBe(false);
+  const dump = () => JSON.stringify(["keys", "spaces", "history"].map((t) => h.db.prepare("SELECT * FROM " + t).all()));
+  expect(dump()).not.toContain(secret);
+  expect(JSON.stringify(await web.state())).not.toContain(secret);
+  const { key: bearer } = await read(await web.go("key", { version: 2 }));
+  const { sent } = fake("anthropic", () => [{ name: "inventory" }]);
+  const run = await h.browser()("analyze", { version: 3 }, bearer);
+  vi.unstubAllGlobals();
+  expect(run.status).toBe(503);
+  expect(sent[0].headers["x-api-key"]).toBe(secret);
+  // Copied to another workspace, the row opens nothing.
+  const other = await member(h);
+  await other.web.go("connect", { version: 1, ...choice, key: "another-key" });
+  h.db.exec("UPDATE keys SET sealed=(SELECT sealed FROM keys ORDER BY rowid LIMIT 1)");
+  expect((await other.web.state()).engine.blocked).toContain("can no longer be opened");
+  expect((await web.state()).engine).toMatchObject({ saved: true });
+  // Choosing a session key, disconnecting and deleting all remove the saved one.
+  const count = () => h.db.prepare("SELECT count(*) n FROM keys").get()!.n;
+  await web.go("connect", { version: 3, ...choice, save: undefined });
+  expect(count()).toBe(1);
+  await other.web.go("disconnect", { version: 2 });
+  expect(count()).toBe(0);
+  await web.go("connect", { version: 4, ...choice });
+  expect(count()).toBe(1);
+  await web.go("account/remove", { confirm: "PasarKita" });
+  expect(count()).toBe(0);
 });

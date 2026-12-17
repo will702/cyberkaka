@@ -696,6 +696,16 @@ footer a {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+.engine-form .check {
+  display: flex;
+  gap: 0.75rem;
+  align-items: start;
+}
+.engine-form .check input {
+  width: auto;
+  min-height: 0;
+  margin-top: 0.3rem;
+}
 .engine-form .wide-field {
   grid-column: 1 / -1;
 }

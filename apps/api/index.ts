@@ -17,7 +17,7 @@ import { allowed } from "../../packages/policy/index.ts";
 import { sha256 as digest } from "../../packages/shared/seal.ts";
 import { account, actor, guestCookie, locate, type Space } from "./account.ts";
 import { change, createSpace, erase, sample } from "./space.ts";
-import { choose, connect, forget, type Settings } from "./engine.ts";
+import { choose, connect, disconnect, forget, type Settings } from "./engine.ts";
 export type Env = Settings & {
   LIMIT: RateLimit;
   DB: D1Database;
@@ -171,7 +171,7 @@ app.all("/api/:action", async (c) => {
   }
   const { id, version } = row;
   const data: State = JSON.parse(row.data);
-  const { engine, view } = await choose(c, id, data, !!auth, action === "probe");
+  const { engine, view } = await choose(c, id, data, !!auth, action === "probe", found.session);
   if (action === "state" && c.req.method === "GET") {
     const history = (
       await db
@@ -205,18 +205,18 @@ app.all("/api/:action", async (c) => {
   if (body.version !== version) throw stale();
   let event = "",
     key: string | undefined,
-    commit: (() => void) | undefined;
+    commit: (() => void | Promise<void>) | undefined;
   if (view.blocked && ["analyze", "verify", "ask", "probe"].includes(action))
     throw bad(view.blocked);
   if (action === "key") {
     key = crypto.randomUUID();
     event = "Client key replaced";
   } else if (action === "connect") {
-    ({ event, commit } = await connect(c, id, data, body));
+    ({ event, commit } = await connect(c, id, data, body, found.session));
   } else if (action === "disconnect") {
     if (!data.connection) throw bad();
     delete data.connection;
-    commit = () => forget(c);
+    commit = () => disconnect(c, id);
     event = "Model disconnected";
   } else if (action === "probe") {
     if (!engine || view.source !== "own") throw bad("Connect a model first.");
@@ -358,7 +358,7 @@ app.all("/api/:action", async (c) => {
     await change(db, row, { json, event, client: key && (await digest(key)) })
   ).run();
   if (!update.meta.changes) throw stale();
-  commit?.();
+  await commit?.();
   return c.json({ ok: true, key });
 });
 app.onError((e, c) => {

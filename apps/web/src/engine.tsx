@@ -24,7 +24,8 @@ export function Engine({ state, busy, sync }: { state: View; busy: string; sync:
       <h2 id="engine-title">Analysis engine</h2>
       {engine.source === "own" ? (
         <p>
-          This workspace uses {engine.name}, model <code>{engine.model}</code>.
+          This workspace uses {engine.name}, model <code>{engine.model}</code>
+          {engine.saved && ", with a saved key"}.
         </p>
       ) : engine.source === "server" ? (
         <p>
@@ -68,7 +69,7 @@ export function Engine({ state, busy, sync }: { state: View; busy: string; sync:
           <p>
             Your key is encrypted in a cookie that ends with this browser
             session. The server opens it only to run the agent and never stores
-            it.
+            it{engine.allows.save && ", unless you choose to save it"}.
           </p>
           <form
             className="engine-form"
@@ -146,6 +147,13 @@ export function Engine({ state, busy, sync }: { state: View; busy: string; sync:
                 ? `$${known.price.input} per million input tokens and $${known.price.output} per million output tokens, checked ${checked}. Long prompts can cost more.`
                 : "Xenon has no price for this model, so runs show tokens only. It must pass the test before it can run."}
             </p>
+            {engine.allows.save && (
+              <label className="check wide-field">
+                <input type="checkbox" name="save" />
+                Save the encrypted key with this account, so other devices, the
+                command line and MCP clients can spend with it
+              </label>
+            )}
             <button type="submit" className="button primary" disabled={!!busy}>
               {busy === "connect" ? "Saving" : busy === "probe" ? "Testing" : "Save and test"}
             </button>
@@ -154,7 +162,7 @@ export function Engine({ state, busy, sync }: { state: View; busy: string; sync:
             Each run stops at {limits.requests} requests,{" "}
             {limits.tokens.toLocaleString("en")} tokens, ${limits.cost} or its
             time limit, whichever comes first. One last reply can pass the token or cost
-            limit. Commands from the terminal cannot use this key.
+            limit.{!engine.saved && " Commands from the terminal need a saved key."}
           </p>
         </>
       ) : (

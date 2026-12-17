@@ -297,7 +297,7 @@ it("honours the flags and needs a secret", async () => {
   for (const env of [{}, { ...settings, XENON_SECRET: "short" }, { ...settings, XENON_FEATURES: "" }]) {
     const web = jar(harness(env));
     await web.go("session", {});
-    expect((await web.state()).engine).toEqual({ source: "rules", allows: { own: false, custom: false } });
+    expect((await web.state()).engine).toEqual({ source: "rules", allows: { own: false, custom: false, save: false } });
     expect((await web.go("connect", body)).status).toBe(400);
   }
   const web = jar(harness({ ...settings, XENON_FEATURES: "providers" }));
