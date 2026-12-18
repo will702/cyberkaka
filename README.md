@@ -12,7 +12,8 @@
   <img alt="React 19" src="https://img.shields.io/badge/React-19-20232A?logo=react&logoColor=61DAFB">
   <img alt="Hono" src="https://img.shields.io/badge/Hono-4-E36002?logo=hono&logoColor=white">
   <img alt="Cloudflare Workers" src="https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20R2-F38020?logo=cloudflare&logoColor=white">
-  <img alt="Gemini" src="https://img.shields.io/badge/Gemini-function%20calling-8E75B2?logo=googlegemini&logoColor=white">
+  <img alt="Model: Anthropic, OpenAI, Gemini" src="https://img.shields.io/badge/Model-Anthropic%20%C2%B7%20OpenAI%20%C2%B7%20Gemini-8E75B2">
+  <img alt="Terraform" src="https://img.shields.io/badge/Terraform-sandbox-7B42BC?logo=terraform&logoColor=white">
   <img alt="MCP" src="https://img.shields.io/badge/MCP-stdio-4547C4">
 </p>
 
@@ -76,13 +77,28 @@ flowchart LR
     R[("R2: salinan laporan")]
   end
   G["Penyedia model: Anthropic, OpenAI, Gemini atau yang kompatibel"]
-  W -- "kuki HttpOnly" --> A
+  subgraph PC["Komputer Anda (opsional)"]
+    S["Runner: supervisor, memegang kredensial"]
+    X["Sandbox Docker: tanpa root, jaringan mati atau daftar host"]
+  end
+  H["Git remote dan GitHub"]
+  P["Situs produksi"]
+  T["Cloudflare atau cloud lain"]
+  W -- "kuki HttpOnly, passkey" --> A
   C -- "kunci Bearer" --> A
   M -- "kunci Bearer" --> A
   A <--> D
   A --> R
-  A <-- "metadata terbatas" --> G
+  A <-- "triase: metadata terbatas" --> G
+  S -- "kunci runner: ambil pekerjaan, periksa tanda tangan passkey" --> A
+  S -- "tes, pemindai, Terraform" --> X
+  S <-- "perbaikan: kode, bila diizinkan" --> G
+  S -- "push dan pull request, setelah disetujui" --> H
+  S -- "GET saja, setelah bukti kepemilikan" --> P
+  X -- "plan: token baca. apply: token ubah" --> T
 ```
+
+Server tidak pernah memegang token Git, token cloud atau berkas kode. Runner memeriksa sendiri setiap tanda tangan passkey dan tidak mempercayai server untuk itu.
 
 ### Alur keputusan
 
@@ -104,6 +120,69 @@ sequenceDiagram
   A->>D: Simpan usulan
   U->>A: Setujui atau tolak (web saja)
   A->>D: Tiket dan riwayat, terikat versi
+```
+
+### Dari temuan sampai produksi
+
+Bagian ini opsional dan berjalan di runner. Model hanya mengusulkan; Xenon yang menjalankan tes dan pemindai, dan manusia yang menyetujui serta me-merge.
+
+```mermaid
+sequenceDiagram
+  actor U as Pengembang
+  participant A as API
+  participant S as Runner
+  participant X as Sandbox
+  participant G as Model
+  participant H as GitHub
+  participant P as Situs produksi
+  U->>S: runner fix proyek XE-101
+  loop Maksimal 3 percobaan
+    S->>G: Kode dan hasil alat
+    G-->>S: Usulan perubahan dan tes baru
+    S->>X: Tes baru harus gagal di kode lama, lalu seluruh tes dan pemindai
+  end
+  S->>A: Rencana push: commit dan daftar berkas
+  U->>A: Setujui dengan passkey
+  S->>A: Ambil persetujuan
+  S->>S: Periksa tanda tangan, baca ulang remote, tandai terpakai
+  S->>H: Push cabang xenon/* dan buka pull request
+  U->>H: Tinjau dan merge
+  S->>P: GET berkas rilis dan probe temuan
+  S->>A: merged, deployed, production-verified
+```
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> patched
+  patched --> test_verified: tes baru gagal di kode lama, semua tes lolos, pemindai bersih
+  test_verified --> proposed: pull request terbuka
+  proposed --> merged: manusia me-merge
+  merged --> deployed: situs menyebut commit yang memuat perbaikan
+  deployed --> production_verified: probe pernah menunjukkan masalahnya, sekarang tidak
+```
+
+### Perubahan infrastruktur
+
+```mermaid
+sequenceDiagram
+  actor U as Pengembang
+  participant A as API
+  participant S as Runner
+  participant X as Sandbox Terraform
+  participant T as Cloud
+  U->>S: runner infra proyek
+  S->>S: Commit harus sudah di-merge
+  S->>X: init tanpa token, tolak provider asing dan provisioner
+  X->>T: plan dengan token baca
+  S->>A: Rencana: perubahan, yang tidak bisa dibatalkan, cara kembali
+  U->>A: Setujui dengan passkey
+  S->>S: Periksa tanda tangan
+  X->>T: plan ulang dengan token baca
+  S->>S: Teks harus sama persis, tandai terpakai
+  X->>T: apply dengan token ubah
+  X->>T: plan lagi dengan token baca: harus kosong
+  S->>A: Hasil, atau commit untuk kembali
 ```
 
 ## Menjalankan demo

@@ -6,8 +6,15 @@ web / CLI / MCP -> control plane -> policy engine -> state and evidence
                         v
                   provider gateway -> model
                         ^  fix loop, called directly
-runner supervisor (user's machine) -> sandbox container
+runner supervisor (user's machine) -> sandbox container -> tests, scanners
+        |  holds Git and cloud tokens      |
+        |                                  +-> Terraform -> cloud (read token to plan, write token to apply)
+        +-> Git remote and GitHub (push, pull request, after a passkey approval)
+        +-> production site (GET only, after proof of ownership)
+        +-> control plane (takes jobs; verifies passkey signatures itself)
 ```
+
+A fix moves through `patched → test-verified → proposed → merged → deployed → production-verified`. An infrastructure change moves through `read state → plan → approve → read again → apply → verify`. The README has both as diagrams.
 
 These are code boundaries. The control plane, policy engine, gateway and triage agent deploy as one server.
 
