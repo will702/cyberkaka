@@ -1,16 +1,18 @@
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { verifyAuthenticationResponse } from "@simplewebauthn/server";
 import { approvalChallenge, approvalText, readApproval, type Approval } from "../jobs/approval.ts";
 import { sha256 } from "../shared/seal.ts";
 import type { Step } from "../jobs/index.ts";
-import { gateFor } from "../policy/index.ts";
+import { z } from "zod";
+import { gate, gateFor } from "../policy/index.ts";
 import type { Fix } from "../agent/fix.ts";
 import { github, type Hub, type Pull } from "./github.ts";
 import { isTest } from "./guard.ts";
 import { pullText, type Record } from "./pull.ts";
 import { openRepo, remote, type Repo, type Token } from "./git.ts";
 import type { Project } from "./session.ts";
+import { inspect, owned, Stopped, visitor, type Answer, type Door, type Result } from "./site.ts";
 /**
  * The trusted half. It holds the credentials and decides for itself: the server may
  * ask for anything, but only a passkey known since pairing can make it happen.
@@ -28,6 +30,9 @@ export type Call = (step: string, body: object) => Promise<any>;
 export type Signed = { text: string; response: { id: string } };
 const none = "0".repeat(40);
 export type Push = { remote: string; branch: string; commit: string; expected: string; from: string };
+type Site = { token: string; enabled: number; checked: number | null };
+type Landed = { id: string; finding: string; repository: string; merged: string; deployed: number };
+const release = z.object({ commit: z.string().regex(/^[0-9a-f]{40}$/), digest: z.string().regex(/^sha256:[0-9a-f]{64}$/).optional() });
 class Unclear extends Error {}
 /** Files that a build service, an install or an editor may run without being asked. */
 const runs =
@@ -98,6 +103,7 @@ export function supervisor(o: {
   projects: { [name: string]: Project };
   token?: Token;
   hub?: Hub;
+  door?: Door;
   log?: (line: string) => void;
 }) {
   const { me, call, home } = o;
@@ -111,6 +117,26 @@ export function supervisor(o: {
     if (!found) throw Error("No project on this runner pushes to that remote.");
     return found;
   };
+  const patrolled = new Map<string, number>(),
+    hurried = new Set<string>();
+  /** Where this machine keeps the commit at which a probe last showed its problem. */
+  const seenAt = async (site: NonNullable<Project["site"]>, id: string) =>
+    join(home, "probes", await sha256(JSON.stringify([site.host, id, site.probes[id]])));
+  /** One check of a host at a time on this machine, so that its pace holds. */
+  async function alone<T>(host: string, work: () => Promise<T>): Promise<T> {
+    const lock = join(home, "checking-" + host);
+    if (existsSync(lock) && Date.now() - statSync(lock).mtimeMs > 20 * 60000) rmSync(lock, { force: true });
+    try {
+      writeFileSync(lock, "", { flag: "wx", mode: 0o600 });
+    } catch {
+      throw Error("Another check of " + host + " is running. If it was killed, try again in 20 minutes.");
+    }
+    try {
+      return await work();
+    } finally {
+      rmSync(lock, { force: true });
+    }
+  }
   const file = (commit: string) => join(home, "fixes", commit + ".json");
   const recorded = (commit: string): Record | undefined =>
     existsSync(file(commit)) ? JSON.parse(readFileSync(file(commit), "utf8")) : undefined;
@@ -278,6 +304,156 @@ export function supervisor(o: {
           log("Merged: " + pull.url);
         } catch (e) {
           log("Could not check a pull request: " + (e as Error).message);
+        }
+      }
+    },
+    /** Look at the production site of a project, as any visitor could, and at which fixes are live there. */
+    async check(name: string, outer?: AbortSignal): Promise<{ live?: string; results: Result[] }> {
+      const p = Object.hasOwn(o.projects, name) ? o.projects[name] : undefined;
+      if (!p?.site) throw Error("That project has no site configured on this runner.");
+      return alone(p.site.host, () => this.look(p, p.site!, outer));
+    },
+    async look(p: Project, where: NonNullable<Project["site"]>, outer?: AbortSignal): Promise<{ live?: string; results: Result[] }> {
+      if (gate("check-site") !== "auto") throw Error("Checking a site is not allowed.");
+      const { host, probes } = where;
+      const ask = async () => (await call("site", { host })).site as Site | null;
+      const site = await ask();
+      if (!site) throw Error("Add " + host + " in Connect first.");
+      if (!site.enabled) throw Error("Checks of " + host + " are turned off in Connect.");
+      const every = 10 * (o.door?.pause ?? 1000),
+        halt = new AbortController(),
+        signal = AbortSignal.any([halt.signal, ...(outer ? [outer] : [])]);
+      let asked = Date.now();
+      const still = async () => {
+        asked = Date.now();
+        // No answer means no permission.
+        const now = await ask().catch(() => null);
+        if (!now?.enabled || now.token !== site.token) halt.abort();
+        return !halt.signal.aborted;
+      };
+      // Also while a slow page is still loading.
+      const timer = setInterval(still, Math.max(every, 100));
+      try {
+        const v = visitor(host, {
+          ...o.door,
+          signal,
+          async go() {
+            if (Date.now() - asked >= every && !(await still())) throw new Stopped("The checks were stopped.");
+          },
+        });
+        const how = await owned(v, site.token, o.door?.txt);
+        await call("site-proof", { host, how: how ?? null });
+        if (!how) throw Error("Nothing at " + host + " shows that it is yours. Connect says what to put there.");
+        const running = async () => {
+          try {
+            const a = await v.get(where.release, { max: 4000 });
+            return a.status === 200 ? release.parse(JSON.parse(a.body.toString())) : undefined;
+          } catch (e) {
+            if (e instanceof Stopped) throw e;
+            return undefined;
+          }
+        };
+        const live = await running();
+        const results = await inspect(v, o.door?.advisories, signal);
+        const add = (check: string, ok: boolean | null, detail: string) => void results.push({ check, ok, detail });
+        if (!live) {
+          add("Live commit", null, "The site does not say which commit it runs, so no fix can count as deployed.");
+          for (const id of Object.keys(probes)) add("Fix " + id, null, "Not looked at, because the live commit is unknown.");
+        } else {
+          const repo = await repoFor(p);
+          // The branch that is worked on and the one that fixes go to may differ.
+          for (const ref of new Set([p.branch, p.into])) await repo.fetch(ref).catch(() => {});
+          const landed = ((await call("landed", {})).fixes as Landed[]).filter((f) => p.remote && f.repository === remote(p.remote));
+          const holds = new Map<string, boolean | undefined>();
+          for (const f of landed) holds.set(f.id, await repo.contains(live.commit, f.merged));
+          const proven: { fix: Landed; evidence: string }[] = [],
+            shown: string[] = [];
+          for (const [id, probe] of Object.entries(probes)) {
+            const a: Answer | undefined = await v.get(probe.path, { max: 1 << 20 }).catch((e) => {
+              if (e instanceof Stopped) throw e;
+              return undefined;
+            });
+            // An outage, a login page or a page that moved shows neither the problem nor its absence.
+            const wanted = probe.status;
+            if (!a || !((a.status >= 200 && a.status < 300) || (wanted && (a.status === wanted || a.status < 400)))) {
+              add("Fix " + id, null, (a ? "The page answered " + a.status : "The page did not answer") + ", which says nothing about the problem.");
+              continue;
+            }
+            const body = a.body.toString();
+            const good =
+              (!probe.status || a.status === probe.status) &&
+              (!probe.absent || !body.includes(probe.absent)) &&
+              (!probe.present || body.includes(probe.present));
+            const mine = landed.filter((f) => f.finding === id),
+              here = mine.find((f) => holds.get(f.id));
+            const seen = await seenAt(where, id);
+            if (!good) {
+              add("Fix " + id, false, here ? "The fix is live, but the problem still shows." : "The problem shows on the live site.");
+              // An unknown commit could hold the fix.
+              if (mine.every((f) => holds.get(f.id) === false)) shown.push(seen);
+            } else if (!here) add("Fix " + id, null, "The problem does not show, but no merged fix for it is known to be live.");
+            else {
+              const before = existsSync(seen) ? readFileSync(seen, "utf8") : undefined;
+              if (before && (await repo.contains(before, here.merged)) === false) {
+                add("Fix " + id, true, "The problem showed at " + before.slice(0, 10) + " and is gone at " + live.commit.slice(0, 10) + ".");
+                proven.push({ fix: here, evidence: `The problem showed on ${host} at ${before} and no longer does` });
+              } else add("Fix " + id, null, "The problem does not show, but it was never seen here before the fix, so this proves nothing.");
+            }
+          }
+          // If someone deployed in the meantime, nobody knows which version was looked at.
+          const after = await running();
+          if (after?.commit !== live.commit || after.digest !== live.digest) add("Live commit", null, "It changed during the check. Check again.");
+          else {
+            if (shown.length) mkdirSync(join(home, "probes"), { recursive: true, mode: 0o700 });
+            for (const seen of shown) writeFileSync(seen, live.commit, { mode: 0o600 });
+            add("Live commit", true, live.commit + (live.digest ? ", " + live.digest : ""));
+            const says = `${host} says it runs ${live.commit}` + (live.digest ? " from " + live.digest : "");
+            const reach = (f: Landed, state: string, evidence: string) =>
+              call("reached", { fix: f.id, state, commit: live.commit, evidence, host });
+            for (const f of landed) {
+              if (holds.get(f.id) === undefined) log("Not known here, so not judged: " + f.merged + ". Update " + p.source);
+              if (holds.get(f.id) && !f.deployed) await reach(f, "deployed", says);
+            }
+            for (const { fix, evidence } of proven) await reach(fix, "production-verified", evidence);
+          }
+        }
+        await call("site-report", { host, live: live?.commit, results });
+        return { live: live?.commit, results };
+      } finally {
+        clearInterval(timer);
+      }
+    },
+    /**
+     * Once a day, or every hour while a fix is on its way. At once when a fix with a probe
+     * appears: the problem has to be seen before the fix is live, or nothing can prove it.
+     */
+    async patrol(signal?: AbortSignal) {
+      for (const [name, p] of Object.entries(o.projects)) {
+        if (!p.site) continue;
+        try {
+          const { site } = (await call("site", { host: p.site.host })) as { site: Site | null };
+          if (!site?.enabled) continue;
+          const ours = (f: { repository: string }) => !!p.remote && f.repository === remote(p.remote);
+          const open = ((await call("open-fixes", {})).fixes as { id: string; finding: string; repository: string }[]).filter(ours),
+            landed = ((await call("landed", {})).fixes as Landed[]).filter(ours);
+          let coming = landed.some((f) => !f.deployed),
+            hurry = false;
+          for (const f of [...open, ...landed]) {
+            if (!Object.hasOwn(p.site.probes, f.finding)) continue;
+            const seen = existsSync(await seenAt(p.site, f.finding)),
+              deployed = "deployed" in f && !!f.deployed;
+            // Live without ever having been seen broken: looking again cannot change that.
+            if (deployed && !seen) continue;
+            coming = true;
+            if (!seen && !hurried.has(f.id)) hurry = !!hurried.add(f.id);
+          }
+          const wait = (coming ? 1 : 24) * 3600000;
+          if (!hurry && (Date.now() - (site.checked ?? 0) < wait || Date.now() - (patrolled.get(name) ?? 0) < 3600000)) continue;
+          patrolled.set(name, Date.now());
+          const { results } = await this.check(name, signal);
+          log("Checked " + p.site.host + ": " + results.filter((r) => r.ok === false).length + " problems");
+        } catch (e) {
+          log("Could not check " + p.site.host + ": " + (e as Error).message);
         }
       }
     },

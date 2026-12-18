@@ -9,6 +9,7 @@ import {
   approvalText,
   type Approval,
 } from "../../packages/jobs/approval.ts";
+import { isHost } from "../../packages/providers/address.ts";
 import { clean } from "../../packages/reports/index.ts";
 import { sha256 } from "../../packages/shared/seal.ts";
 import { check, demand, locate, signed, site } from "./account.ts";
@@ -32,6 +33,9 @@ type Pending = {
 };
 export const jobsOn = (env: Env) =>
   (env.XENON_FEATURES ?? "").split(",").some((v) => v.trim() === "jobs");
+/** Production checks need a runner, so they also need jobs. */
+export const sitesOn = (env: Env) =>
+  jobsOn(env) && (env.XENON_FEATURES ?? "").split(",").some((v) => v.trim() === "sites");
 export const jobs = new Hono<{ Bindings: Env }>();
 jobs.all("/:step?", async (c) => {
   const step = c.req.param("step") ?? "jobs";
@@ -69,8 +73,15 @@ jobs.all("/:step?", async (c) => {
       .prepare("SELECT fix,state,target,evidence,created FROM proofs WHERE space=? ORDER BY created, rowid")
       .bind(row.id)
       .all<{ fix: string }>();
+    const sites =
+      sitesOn(c.env) &&
+      (await db
+        .prepare("SELECT host,token,enabled,verified,how,checked,live,results FROM sites WHERE space=? ORDER BY created")
+        .bind(row.id)
+        .all<{ results: string | null }>());
     return c.json({
       version: row.version,
+      ...(sites ? { sites: sites.results.map((s) => ({ ...s, results: s.results ? JSON.parse(s.results) : [] })) } : {}),
       fixes: fixes.results.map((f) => ({ ...f, states: proofs.results.filter((p) => p.fix === f.id) })),
       runners: runners.results,
       jobs: list.results.map((j) => ({
@@ -126,6 +137,36 @@ jobs.all("/:step?", async (c) => {
       db
         .prepare("UPDATE fixes SET verdict=? WHERE id=? AND verdict IS NULL AND EXISTS(SELECT 1 FROM spaces WHERE id=? AND evidence=?)")
         .bind(verdict, fix, row.id, evidence),
+    ]);
+    if (!logged.meta.changes) throw refuse("This workspace changed somewhere else. Try again.", 409);
+    return c.json({ ok: true });
+  }
+  if (step === "add-site" || step === "switch-site" || step === "drop-site") {
+    if (!sitesOn(c.env)) throw refuse("This server checks no sites.");
+    const { host, on } = z.object({ host: z.string().trim().toLowerCase().max(253).refine(isHost, "Give a public host name."), on: z.boolean().optional() }).parse(body);
+    if (step === "switch-site" && on === false) {
+      // Stop first: a busy log must not keep a check going.
+      const { meta } = await db.prepare("UPDATE sites SET enabled=0 WHERE space=? AND host=? AND enabled=1").bind(row.id, host).run();
+      if (!meta.changes) throw refuse("The checks of that site are off already.");
+      const logged = await (await change(db, row, { json: row.data, event: "Site checks stopped · " + host, actor: "account" })).run();
+      if (!logged.meta.changes) throw refuse("The checks are stopped, but the log changed meanwhile and does not show it.", 409);
+      return c.json({ ok: true });
+    }
+    const evidence = await sha256(crypto.randomUUID()),
+      mine = " EXISTS(SELECT 1 FROM spaces WHERE id=? AND evidence=?)";
+    const there = await db.prepare("SELECT enabled FROM sites WHERE space=? AND host=?").bind(row.id, host).first<{ enabled: number }>();
+    if (step === "add-site") {
+      if (there) throw refuse("That site is here already.");
+      const { n } = (await db.prepare("SELECT COUNT(*) n FROM sites WHERE space=?").bind(row.id).first<{ n: number }>())!;
+      if (n >= 10) throw refuse("A workspace can have 10 sites.");
+    } else if (!there || (step === "switch-site" && there.enabled)) throw refuse("That site cannot be changed.");
+    const [logged] = await db.batch([
+      await change(db, row, { json: row.data, event: { "add-site": "Site added", "switch-site": "Site checks turned on", "drop-site": "Site removed" }[step] + " · " + host, actor: "account", evidence }),
+      step === "add-site"
+        ? db.prepare("INSERT INTO sites(space,host,token,created) SELECT ?,?,?,? WHERE" + mine).bind(row.id, host, crypto.randomUUID(), now, row.id, evidence)
+        : step === "drop-site"
+          ? db.prepare("DELETE FROM sites WHERE space=? AND host=? AND" + mine).bind(row.id, host, row.id, evidence)
+          : db.prepare("UPDATE sites SET enabled=1 WHERE space=? AND host=? AND" + mine).bind(row.id, host, row.id, evidence),
     ]);
     if (!logged.meta.changes) throw refuse("This workspace changed somewhere else. Try again.", 409);
     return c.json({ ok: true });

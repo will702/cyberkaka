@@ -13,8 +13,9 @@ import { supervisor, type Call, type Identity } from "../packages/runner/supervi
 import { sha256, verifyChain } from "../packages/shared/seal.ts";
 import { harness, jar } from "./harness.ts";
 import { passkey } from "./passkey.ts";
+import { site as fakeSite } from "./site.ts";
 const origin = "http://localhost";
-const on = { XENON_FEATURES: "accounts,jobs", XENON_ORIGIN: origin };
+const on = { XENON_FEATURES: "accounts,jobs,sites", XENON_ORIGIN: origin };
 const read = async (res: Response) => (await res.json()) as any;
 const tops: string[] = [];
 afterEach(() => tops.splice(0).forEach((t) => rmSync(t, { recursive: true, force: true })));
@@ -448,4 +449,268 @@ it("uses a pull request that is open already, and takes no state out of order", 
   await r.once();
   expect(g.state.opened).toBe(0);
   expect(await states()).toEqual(["patched", "test-verified", "proposed"]);
+});
+/** A merged fix, a site that runs some commit, and a probe for the finding. */
+async function inProduction() {
+  const f = await withFix();
+  const { s, g } = f;
+  const pages: Parameters<typeof fakeSite>[0] = { "/": { body: "hi" } };
+  const web = await fakeSite(pages);
+  Object.assign(s.projects.shop, project.parse({ ...s.projects.shop, site: { host: "shop.example.com", probes: { "XE-101": { path: "/total?x=1", absent: "leak" } } } }));
+  const boss = (c: Call = s.call) => supervisor({ me: s.me, call: c, home: s.home, projects: s.projects, hub: g.api, door: web.door, log: (l) => s.logs.push(l) });
+  const old = sh(join(s.top, "source"), "rev-parse", "HEAD");
+  const runs = (commit: string, leaks: boolean) => {
+    pages["/.well-known/xenon-release.json"] = { body: JSON.stringify({ commit, digest: "sha256:" + "a".repeat(64) }) };
+    pages["/total?x=1"] = { body: leaks ? "leak" : "fine" };
+  };
+  const prove = async () => {
+    const [{ token }] = (await read(await s.web.go("jobs"))).sites;
+    pages["/.well-known/xenon-site.txt"] = { body: "xenon-site=" + token };
+  };
+  const merge = async (open = false) => {
+    if (!open) {
+      const { job } = await f.r.propose("shop", "xenon/f", "open-pr");
+      await s.approve(job!);
+      await f.r.once();
+    }
+    const source = join(s.top, "source");
+    sh(source, "fetch", "-q", s.remote, "xenon/f");
+    sh(source, "merge", "-q", "--no-ff", "-m", "merge", "FETCH_HEAD");
+    const merged = sh(source, "rev-parse", "HEAD");
+    Object.assign(g.state.pull!, { state: "closed", merged });
+    await f.r.watch();
+    return merged;
+  };
+  const add = () => s.web.go("jobs/add-site", { host: "shop.example.com" });
+  const row = async () => (await read(await s.web.go("jobs"))).sites[0];
+  return { ...f, pages, site: web, boss, old, runs, prove, merge, add, row };
+}
+it("follows one fix from the merge to production, each step on its own evidence", async () => {
+  const t = await inProduction(), r = t.boss();
+  try {
+    await expect(r.check("shop")).rejects.toThrow("Add shop.example.com in Connect first");
+    expect((await t.add()).status).toBe(200);
+    t.runs(t.old, true);
+    await expect(r.check("shop")).rejects.toThrow("shows that it is yours");
+    // Before the proof, only the proof itself was asked for.
+    expect(t.site.seen.map((x) => x.url)).toEqual(["/.well-known/xenon-site.txt"]);
+    await t.prove();
+    const of = (out: Awaited<ReturnType<typeof r.check>>) => out.results.find((x) => x.check === "Fix XE-101");
+    expect(of(await r.check("shop"))).toMatchObject({ ok: false });
+    const merged = await t.merge();
+    // Merged and even fixed on the page, but the site still names the old commit.
+    t.runs(t.old, false);
+    expect(of(await r.check("shop"))).toMatchObject({ ok: null });
+    expect(await t.states()).toEqual(["patched", "test-verified", "proposed", "merged"]);
+    t.runs(merged, true);
+    expect(of(await r.check("shop"))).toMatchObject({ ok: false, detail: "The fix is live, but the problem still shows." });
+    expect((await t.states()).slice(4)).toEqual(["deployed"]);
+    // A page that fails, moves or asks to sign in is no proof that the problem is gone.
+    for (const page of [{ status: 503 }, { status: 404 }, { status: 302, headers: { location: "/login" } }, { drop: true }]) {
+      t.pages["/total?x=1"] = page;
+      expect(of(await r.check("shop"))).toMatchObject({ ok: null });
+    }
+    expect((await t.states()).slice(4)).toEqual(["deployed"]);
+    t.runs(merged, false);
+    expect(of(await r.check("shop"))).toMatchObject({ ok: true });
+    expect((await t.states()).slice(4)).toEqual(["deployed", "production-verified"]);
+    const row = await t.row();
+    expect(row).toMatchObject({ live: merged, how: "file", enabled: 1 });
+    const proof = await read(await t.s.web.go("proof"));
+    expect(await verifyChain(proof.entries, proof.state)).toMatchObject({ ok: true });
+    expect(proof.entries.map((e: any) => e.event.split(" · ")[0])).toEqual(expect.arrayContaining(["Site added", "Site ownership proven by file", "Site checked", "Fix deployed", "Fix production-verified"]));
+    expect(proof.entries.filter((e: any) => e.event.startsWith("Site ownership"))).toHaveLength(1);
+  } finally {
+    t.site.close();
+  }
+});
+it("does not call a fix verified when the problem was never seen, the site is silent, or it changes meanwhile", async () => {
+  const t = await inProduction(), r = t.boss();
+  try {
+    await t.add();
+    await t.prove();
+    const merged = await t.merge();
+    t.runs(merged, false);
+    delete t.pages["/.well-known/xenon-release.json"];
+    expect((await r.check("shop")).live).toBeUndefined();
+    expect(await t.states()).not.toContain("deployed");
+    // An outage or a block is not the problem, so it does not count as having seen it.
+    for (const status of [502, 429, 403]) {
+      t.runs(t.old, false);
+      t.pages["/total?x=1"] = { status, body: "leak" };
+      await r.check("shop");
+    }
+    // Nor does it count when the version changed meanwhile.
+    let m = 0;
+    t.runs(t.old, true);
+    t.pages["/.well-known/xenon-release.json"] = () => ({ body: JSON.stringify({ commit: m++ ? merged : t.old }) });
+    await r.check("shop");
+    let n = 0;
+    t.runs(merged, false);
+    t.pages["/.well-known/xenon-release.json"] = () => ({ body: JSON.stringify({ commit: n++ ? t.old : merged }) });
+    await r.check("shop");
+    expect(await t.states()).not.toContain("deployed");
+    t.runs(merged, false);
+    const out = await r.check("shop");
+    expect(out.results.find((x) => x.check === "Fix XE-101")!.detail).toContain("proves nothing");
+    expect(await t.states()).toContain("deployed");
+    expect(await t.states()).not.toContain("production-verified");
+  } finally {
+    t.site.close();
+  }
+});
+it("stops when told, loses its permission with the proof, and fails closed", async () => {
+  const t = await inProduction();
+  try {
+    await t.add();
+    await t.prove();
+    t.runs(t.old, true);
+    // The stop button, in the middle of a check.
+    const stops: Call = async (step, body) => {
+      const out = await t.s.call(step, body);
+      if (step === "site-proof") expect((await t.s.web.go("jobs/switch-site", { host: "shop.example.com", on: false })).status).toBe(200);
+      return out;
+    };
+    await expect(t.boss(stops).check("shop")).rejects.toThrow("stopped");
+    expect(t.site.seen.length).toBeLessThan(4);
+    const n = t.site.seen.length;
+    await expect(t.boss().check("shop")).rejects.toThrow("turned off");
+    expect(t.site.seen).toHaveLength(n);
+    await t.s.web.go("jobs/switch-site", { host: "shop.example.com", on: true });
+    // No answer from the server is no permission.
+    let asked = 0;
+    const dies: Call = async (step, body) => (step === "site" && asked++ ? Promise.reject(Error("offline")) : t.s.call(step, body));
+    await expect(t.boss(dies).check("shop")).rejects.toThrow("stopped");
+    await t.boss().check("shop");
+    t.pages["/.well-known/xenon-site.txt"] = { status: 404 };
+    await expect(t.boss().check("shop")).rejects.toThrow("yours");
+    expect((await t.row()).verified).toBeNull();
+    const body = { host: "shop.example.com", results: [] };
+    expect((await t.s.post("site-report", body, t.s.me.key)).status).toBe(403);
+  } finally {
+    t.site.close();
+  }
+});
+it("keeps sites apart, behind their flag, and their states in order", async () => {
+  const t = await inProduction();
+  try {
+    await t.add();
+    expect((await t.add()).status).toBe(400);
+    for (const host of ["localhost", "10.0.0.1", "a.internal", "x.example.com/y"]) expect((await t.s.web.go("jobs/add-site", { host })).status, host).toBe(400);
+    const [{ id }] = (await read(await t.s.web.go("jobs"))).fixes;
+    const claim = async (state: string, host?: string) => (await t.s.post("reached", { fix: id, state, commit: t.s.commit, evidence: "x", host }, t.s.me.key)).status;
+    expect(await claim("deployed", "shop.example.com")).toBe(400);
+    const merged = await t.merge();
+    expect(await claim("production-verified", "shop.example.com")).toBe(400);
+    // Merged, but the site is not proven yet, or not named, or too long ago.
+    expect(await claim("deployed", "shop.example.com")).toBe(403);
+    expect(await claim("deployed")).toBe(403);
+    await t.prove();
+    t.runs(t.old, true);
+    await t.boss().check("shop");
+    t.s.h.db.exec("UPDATE sites SET verified=" + (Date.now() - 2 * 3600000));
+    expect(await claim("deployed", "shop.example.com")).toBe(403);
+    // Another workspace sees nothing of it.
+    const other = await setup();
+    expect((await read(await other.post("site", { host: "shop.example.com" }, other.me.key))).site).toBeNull();
+    for (const step of ["add-site", "switch-site", "drop-site"]) expect((await t.s.post(step, { host: "shop.example.com" }, t.s.me.key)).status).toBe(403);
+    const env = { ...t.s.h.env, XENON_FEATURES: "accounts,jobs" };
+    const off = await t.s.h.app.request("http://localhost/api/runner/site", { method: "POST", body: '{"host":"shop.example.com"}', headers: { "content-type": "application/json", authorization: "Bearer " + t.s.me.key } }, env);
+    expect((await read(off)).site).toBeNull();
+    const closed = harness({ ...on, XENON_FEATURES: "accounts,jobs" }), web = jar(closed), key = passkey(origin);
+    await web.go("session", {});
+    await web.go("account/register", key.create(await read(await web.go("account/register-options", { name: "t" }))));
+    expect(await read(await web.go("jobs"))).not.toHaveProperty("sites");
+    expect((await web.go("jobs/add-site", { host: "shop.example.com" })).status).toBe(400);
+    expect(merged).toMatch(/^[0-9a-f]{40}$/);
+    expect((await t.s.web.go("jobs/drop-site", { host: "shop.example.com" })).status).toBe(200);
+    expect((await read(await t.s.web.go("jobs"))).sites).toEqual([]);
+  } finally {
+    t.site.close();
+  }
+});
+it("looks by itself at most once an hour", async () => {
+  const t = await inProduction(), r = t.boss();
+  try {
+    await r.patrol();
+    expect(t.site.seen).toEqual([]);
+    await t.add();
+    await t.prove();
+    t.runs(t.old, true);
+    await r.patrol();
+    const n = t.site.seen.length;
+    expect(n).toBeGreaterThan(5);
+    await r.patrol();
+    await t.boss().patrol();
+    expect(t.site.seen).toHaveLength(n);
+    t.s.h.db.exec("UPDATE sites SET checked=1");
+    await t.boss().patrol();
+    expect(t.site.seen.length).toBeGreaterThan(n);
+  } finally {
+    t.site.close();
+  }
+});
+
+it("hurries to see the problem as soon as a fix is proposed, and one check runs at a time", async () => {
+  const t = await inProduction(), r = t.boss();
+  try {
+    await t.add();
+    await t.prove();
+    t.runs(t.old, false);
+    await r.patrol();
+    const n = t.site.seen.length;
+    const { job } = await t.r.propose("shop", "xenon/f", "open-pr");
+    await t.s.approve(job!);
+    await t.r.once();
+    t.runs(t.old, true);
+    await r.patrol();
+    expect(t.site.seen.length).toBeGreaterThan(n);
+    const both = await Promise.allSettled([r.check("shop"), t.boss().check("shop")]);
+    expect(both.map((x) => x.status).sort()).toEqual(["fulfilled", "rejected"]);
+    const merged = await t.merge(true);
+    t.runs(merged, false);
+    await r.check("shop");
+    expect((await t.states()).slice(4)).toEqual(["deployed", "production-verified"]);
+  } finally {
+    t.site.close();
+  }
+});
+it("records one proof and one log entry when two runs report the same state", async () => {
+  const t = await inProduction();
+  try {
+    await t.add();
+    await t.prove();
+    t.runs(t.old, true);
+    const merged = await t.merge();
+    await t.boss().check("shop");
+    const [{ id }] = (await read(await t.s.web.go("jobs"))).fixes;
+    const tell = (commit: string) => t.s.post("reached", { fix: id, state: "deployed", commit, evidence: "x", host: "shop.example.com" }, t.s.me.key);
+    const out = await Promise.all([tell(merged), tell(t.old), tell(merged)]);
+    expect(out.map((x) => x.status)).toEqual([200, 200, 200]);
+    const { entries } = await read(await t.s.web.go("proof"));
+    const said = entries.filter((e: any) => e.event.startsWith("Fix deployed"));
+    expect(said).toHaveLength(1);
+    const [proof] = t.s.h.db.prepare("SELECT target FROM proofs WHERE state='deployed'").all() as { target: string }[];
+    expect(said[0].event).toContain(proof.target);
+  } finally {
+    t.site.close();
+  }
+});
+
+it("stops while a page is still loading", async () => {
+  const t = await inProduction();
+  try {
+    await t.add();
+    await t.prove();
+    t.pages["/"] = { hang: true };
+    const running = t.boss().check("shop");
+    const ended = expect(running).rejects.toThrow("stopped");
+    while (!t.site.seen.some((x) => x.url === "/")) await new Promise((done) => setTimeout(done, 20));
+    const at = Date.now();
+    await t.s.web.go("jobs/switch-site", { host: "shop.example.com", on: false });
+    await ended;
+    expect(Date.now() - at).toBeLessThan(2000);
+  } finally {
+    t.site.close();
+  }
 });

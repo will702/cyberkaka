@@ -192,6 +192,13 @@ export async function openRepo(dir: string, source: string, o: { token?: Token }
       });
       return /^([0-9a-f]{40})\t/.exec(out)?.[1];
     },
+    /** Whether a commit holds an older one. Undefined when either is not known here. */
+    async contains(commit: string, older: string) {
+      for (const c of [commit, older])
+        if (!/^[0-9a-f]{40}$/.test(c) || (await run(["cat-file", "-e", c + "^{commit}"])).code) return undefined;
+      const r = await run(["merge-base", "--is-ancestor", older, commit]);
+      return r.code > 1 ? undefined : !r.code;
+    },
     /** The newest commit two commits share. */
     shared: (a: string, b: string) => text(["merge-base", a, b]),
     /** Which files differ, as [A, M or D, path]. */

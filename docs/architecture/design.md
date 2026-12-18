@@ -55,7 +55,7 @@ Just before acting, the holder of a step reads the live state and calls `authori
 - **Network:** none. An install sees only the package files and gets an internal network whose only exit is a proxy that tunnels to the listed hosts on port 443.
 - **Push:** the runner proposes it, a person signs it, and the runner checks signature, plan, local commit and live branch. It writes the nonce to disk before acting. If the result is unclear it reads the remote, and never pushes again by itself.
 - **Fix loop:** runs here with a model key held here. The model reads, edits and hands in; Xenon then judges with its own runs and commits. `packages/runner/guard.ts` lists the ways to weaken a check that are refused.
-- **States:** patched, test-verified, proposed and merged each need their own evidence and name one commit. Deployed and production-verified come with stage 5. The server gets summaries, check results and hashes, never code or output.
+- **States:** patched, test-verified, proposed and merged each need their own evidence and name one commit. Deployed and production-verified are described below. The server gets summaries, check results and hashes, never code or output.
 - **Pull requests:** pushed and opened under one approval, which covers a hash of the description. The runner looks for an existing one first.
 - **Pairing** trusts the server once, for the list of passkeys. Pair again after adding one.
 
@@ -84,3 +84,12 @@ Docker is what people already have, on every system the CLI supports. gVisor or 
 
 ## 8. Our own small egress proxy
 Docker cannot limit a network to named hosts. The proxy is 20 lines in a container with the same restrictions, instead of a second image to trust and update.
+
+## Production checks (Stage 5)
+- **Where:** in the supervisor, not on the server. The server cannot see certificates from Workers, and should not send requests to addresses a workspace types in. The runner only visits the exact host its owner listed in `projects.json`.
+- **Ownership:** a random token in DNS or a well-known file, looked up again at every check. The server accepts a report or a new state only within an hour of that proof.
+- **Requests:** `packages/runner/site.ts` has one way out. It sends GET to one host over a connection pinned to a public address, one at a time, and asks the server about every ten seconds whether the checks are still on. No answer means stop.
+- **Deployed:** the site names a commit that contains the merged one.
+- **Production-verified:** a probe written by a person showed the problem at a commit without the fix, does not show it now, and the live commit stayed the same during the check.
+- **No model** takes part in any of this.
+- **Flag and rollback:** `sites`. Turning it off closes every route; the table can stay.

@@ -63,6 +63,14 @@ export function checkBase(raw: string): string {
     throw new ProviderError("address");
   return url.origin + url.pathname.replace(/\/+$/, "");
 }
+/** A public host name by itself, in the form the rest of the code compares. */
+export const isHost = (host: string) => {
+  try {
+    return /^[a-z0-9.-]+$/.test(host) && checkBase("https://" + host) === "https://" + host;
+  } catch {
+    return false;
+  }
+};
 /** Every address must be public: one private answer is enough to refuse. */
 export const checkAddresses = (list: string[]) => {
   if (!list.length || !list.every(isPublic)) throw new ProviderError("address");

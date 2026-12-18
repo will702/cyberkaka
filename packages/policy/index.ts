@@ -22,7 +22,7 @@ const code = new Map([
 const fixing = [...code.keys()].filter((t) => t !== "git_commit");
 const rules: Record<Actor, ReadonlySet<string>> = {
   owner: new Set([...own, "register"]),
-  account: new Set([...own, "passkey", "open", "create", "remove", "save-key", "jobs", "cancel", "approve", "pair", "revoke", "judge"]),
+  account: new Set([...own, "passkey", "open", "create", "remove", "save-key", "jobs", "cancel", "approve", "pair", "revoke", "judge", "add-site", "switch-site", "drop-site"]),
   client: new Set(work),
   "agent:triage": new Set([...read, "propose", "defer", "finish"]),
   "agent:verify": new Set([...read, "compare_reports", "verify"]),
@@ -30,7 +30,7 @@ const rules: Record<Actor, ReadonlySet<string>> = {
   "agent:code": new Set(code.keys()),
   "agent:fix": new Set([...fixing, "submit_fix", "false_positive"]),
   // It asks and reports. Approving is for people.
-  runner: new Set(["propose", "claim", "approval", "authorize", "finish", "unknown", "settle", "fixed", "reached", "open-fixes"]),
+  runner: new Set(["propose", "claim", "approval", "authorize", "finish", "unknown", "settle", "fixed", "reached", "open-fixes", "site", "site-proof", "site-report", "landed"]),
 };
 /** What a step of a job needs before it runs. `confirm` also asks to type the target's name. */
 export type Gate = "auto" | "approve" | "confirm";

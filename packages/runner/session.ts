@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { z } from "zod";
+import { isHost } from "../providers/address.ts";
 import type { Tool } from "../providers/types.ts";
 import { codeTool } from "../policy/index.ts";
 import { hidden, parse, redactCode } from "../reports/index.ts";
@@ -8,6 +9,7 @@ import { sha256 } from "../shared/seal.ts";
 import { openRepo, type Token, type Work } from "./git.ts";
 import { openSandbox, type Result, type Sandbox } from "./sandbox.ts";
 import { scanWork } from "./scan.ts";
+const at = z.string().regex(/^\/(?!\/)[\x21-\x7e]{0,500}$/);
 /** Set by the person who runs the runner, never read from the repository. */
 export const project = z.strictObject({
   /** A full folder path or an https address. */
@@ -30,6 +32,16 @@ export const project = z.strictObject({
   automaticPr: z.boolean().default(false),
   /** The branch a pull request goes to. */
   into: z.string().regex(/^[\w][\w./-]{0,200}$/).default("main"),
+  /** The production site. Only this exact host is ever checked. */
+  site: z.strictObject({
+    host: z.string().refine(isHost, "Give a public host name, like shop.example.com"),
+    /** Where the site says which commit it runs: {"commit": "…", "digest": "sha256:…"} */
+    release: at.default("/.well-known/xenon-release.json"),
+    /** For a finding, a page and what it must answer once the problem is gone. */
+    probes: z.record(z.string().min(1).max(50), z.strictObject({
+      path: at, status: z.number().int().optional(), absent: z.string().min(1).optional(), present: z.string().min(1).optional(),
+    }).refine((p) => p.status || p.absent || p.present, "Say what the page must answer")).refine((all) => Object.keys(all).length <= 20, "At most 20 probes").default({}),
+  }).optional(),
 });
 export type Project = z.infer<typeof project>;
 const path = { type: "string", description: "Relative to the root of the repository." };

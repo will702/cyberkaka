@@ -158,7 +158,8 @@ export function Landing({ state, ledger }: { state: View; ledger?: Ledger }) {
                 <dd>
                   Xenon runs the tests and the scanner itself, but the same
                   model writes the fix and its new test. Read the pull request
-                  before you merge it. Merged does not mean deployed.
+                  before you merge it. Merged does not mean deployed, and a
+                  site's own word is the only sign of which version it runs.
                 </dd>
               </div>
             )}
