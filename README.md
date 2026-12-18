@@ -22,7 +22,8 @@
   <a href="#menjalankan-demo">Demo</a> ·
   <a href="#server-sendiri-dengan-docker">Docker</a> ·
   <a href="#cli-dan-mcp">CLI & MCP</a> ·
-  <a href="#pengujian-dan-penerapan">Pengujian</a>
+  <a href="#pengujian-dan-penerapan">Pengujian</a> ·
+  <a href="#status-dan-celah-yang-diketahui">Status</a>
 </p>
 
 ## Fitur
@@ -35,6 +36,30 @@
 | ✅ | **Persetujuan manusia** | Tiket hanya lahir dari persetujuan di web. |
 | 🔁 | **Perbandingan rilis** | Menandai temuan bertahan, tidak terlihat dan baru, serta apakah pemindaian lanjutan memang memeriksanya. |
 | 🔌 | **Tiga antarmuka** | Web, CLI dan server MCP memakai API yang sama. |
+| 🔑 | **Akun passkey dan catatan tersegel** | Persetujuan ditandatangani passkey atas rencana persis; catatan bisa diperiksa dengan verifier mandiri. |
+| 🛠️ | **Runner dan perbaikan** | Di komputer Anda: kode berjalan di sandbox Docker, Xenon sendiri yang menjalankan tes dan pemindai, lalu membuka pull request. |
+| 🌐 | **Pemeriksaan situs produksi** | Hanya `GET` ke situs yang terbukti milik Anda; mengikuti perbaikan sampai terlihat di produksi. |
+| 🏗️ | **Perubahan infrastruktur** | Terraform dari kode yang sudah di-merge, bawaannya Cloudflare, setelah persetujuan atas rencana persis. |
+
+Empat baris terakhir adalah fitur opsional di balik `XENON_FEATURES`.
+
+## Status dan celah yang diketahui
+
+Keenam tahap pengembangan sudah di-merge ke `main`. Rincian lengkap ada di [docs/architecture/status.md](docs/architecture/status.md). Ringkasnya:
+
+**Belum diverifikasi dengan layanan sungguhan:**
+- Model sungguhan dari dua penyedia (perlu kunci API, berbayar). Yang lolos adalah model tiruan lewat keempat adapter.
+- Pull request GitHub sungguhan lewat runner, situs publik sungguhan, dan akun Cloudflare sungguhan dengan state jarak jauh.
+- Mematikan proses runner di tengah pull request atau `terraform apply`. Tes hanya meniru hasil yang hilang setelah aksi.
+- Pendaftaran passkey di server yang sudah di-deploy.
+
+**Belum dibuat:**
+- Gerbang ketik-nama untuk hapus data, rotasi rahasia, IAM dan DNS. Lewat Terraform, semua itu memakai persetujuan passkey atas rencana persis.
+- Merge dan deploy oleh agen: manusia yang melakukannya, Xenon hanya mengamati.
+- CI. Tes dijalankan dengan tangan.
+- Checkpoint publik perlu kunci dan repositori tujuan; tanpa itu tidak ada yang diterbitkan.
+
+**Batas yang disengaja** (kontainer bukan mesin virtual, deteksi rahasia berbasis pola, kode Terraform yang di-merge bisa membaca token) ada di [threat-model.md](docs/architecture/threat-model.md).
 
 ## Arsitektur
 

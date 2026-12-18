@@ -20,7 +20,9 @@ These are code boundaries. The control plane, policy engine, gateway and triage 
 | Jobs and approvals | `packages/jobs`, `apps/api/jobs.ts` | Leased steps, signed single-use approvals |
 | Accounts | `apps/api/account.ts` | Passkeys, sessions, workspaces per account |
 | Evidence store | D1 and R2, or SQLite and files | Reports, state, ledger |
-| Runner | `packages/runner`, `apps/cli/runner.ts`, `apps/api/runner.ts` | Supervisor, sandbox, code tools |
+| Runner | `packages/runner`, `apps/cli/runner.ts`, `apps/api/runner.ts` | Supervisor, sandbox, code tools, site checks (`site.ts`), Terraform changes (`infra.ts`) |
+
+What is done, unverified and not built: [status.md](status.md).
 
 ## Durable execution (Stage 2)
 
