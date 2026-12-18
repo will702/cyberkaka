@@ -1,12 +1,27 @@
 import type { View } from "../../../packages/shared/state.ts";
 import { compare, type Finding } from "../../../packages/reports/index.ts";
-import { verdictFor, verdicts, type Sync } from "./lib.ts";
+import { cleanCopy, verdictFor, verdicts, type Sync } from "./lib.ts";
 import { Findings } from "./parts.tsx";
 
 const sections = [
-  ["missing", "Not seen any more", "Every baseline finding is still there."],
-  ["persistent", "Still present", "No baseline finding appears in the follow-up."],
-  ["added", "New", "The follow-up adds nothing new."],
+  [
+    "missing",
+    "Not seen any more",
+    "Every baseline finding is still there.",
+    "Absent in follow-up; re-verify source before closing open tickets",
+  ],
+  [
+    "persistent",
+    "Still present",
+    "No baseline finding appears in the follow-up.",
+    "Continues to appear in the follow-up build",
+  ],
+  [
+    "added",
+    "New",
+    "The follow-up adds nothing new.",
+    "First observed in the follow-up SARIF build",
+  ],
 ] as const;
 
 export function Compare({
@@ -24,8 +39,9 @@ export function Compare({
 }) {
   const diff = state.after && compare(state.findings, state.after),
     v = state.verification;
+
   return (
-    <>
+    <div className="xe-stack">
       <div className="page-head">
         <h1>Compare reports</h1>
         <p>
@@ -33,69 +49,99 @@ export function Compare({
           proof of a fix, so tickets stay open until you confirm them.
         </p>
       </div>
-      <div className="actions">
-        <button
-          type="button"
-          className={"button" + (diff ? " quiet" : " primary")}
-          onClick={onUpload}
-        >
-          Upload follow-up
-        </button>
-        {state.demo && (
+
+      <div className="xe-stack-md">
+        <div className="actions">
           <button
             type="button"
-            className="button quiet"
-            disabled={!!busy}
-            onClick={() => sync("compare", { demo: true })}
+            className={"button" + (diff ? " quiet" : " primary")}
+            onClick={onUpload}
           >
-            Use sample follow-up
+            Upload follow-up
           </button>
-        )}
-        {diff && (
-          <button
-            type="button"
-            className={"button" + (v ? " quiet" : " primary")}
-            disabled={!!busy}
-            onClick={() => sync("verify")}
-          >
-            {busy === "verify" ? "Checking fixes" : "Check fixes"}
-          </button>
-        )}
+          {state.demo && (
+            <button
+              type="button"
+              className="button quiet"
+              disabled={!!busy}
+              onClick={() => sync("compare", { demo: true })}
+            >
+              Use sample follow-up
+            </button>
+          )}
+          {diff && (
+            <button
+              type="button"
+              className={"button" + (v ? " quiet" : " primary")}
+              disabled={!!busy}
+              onClick={() => sync("verify")}
+            >
+              {busy === "verify" ? "Checking fixes" : "Check fixes"}
+            </button>
+          )}
+        </div>
+
+        <p className="hint">
+          Disappearing alerts still require human verification. Ticket status
+          never closes automatically on scan diff alone.
+        </p>
       </div>
+
       {v && (
-        <div className="run">
-          <p className="run-summary">{v.summary ?? "The fix check finished."}</p>
+        <div className="xe-verify-band">
+          <p className="run-summary">
+            {cleanCopy(v.summary ?? "The fix check finished.")}
+          </p>
           <p className="hint">
-            {v.mode}. Advice only; no ticket was changed.
+            {cleanCopy(v.mode)}. Advice only; no ticket was changed.
             {v.truncated && " Some findings were not checked."}
           </p>
         </div>
       )}
-      {!diff && <p className="empty">No follow-up report is loaded.</p>}
-      {diff &&
-        sections.map(([key, title, empty]) => (
-          <section key={key} aria-label={title}>
-            <h2>
-              {title} <span className="tally">{diff[key].length}</span>
-            </h2>
-            <Findings
-              rows={diff[key]}
-              onOpen={onOpen}
-              empty={empty}
-              status={(f) => {
-                const item = verdictFor(v, f.id);
-                return (
-                  item && (
-                    <>
-                      <b>{verdicts[item.verdict] ?? item.verdict}</b>
-                      <span>{item.note}</span>
-                    </>
-                  )
-                );
-              }}
-            />
-          </section>
-        ))}
-    </>
+
+      {!diff && (
+        <div className="xe-empty-stage">
+          <p>No follow-up report is loaded.</p>
+        </div>
+      )}
+
+      {diff && (
+        <>
+          <div className="xe-diff-summary" aria-label="Comparison delta summary">
+            {sections.map(([key, title, , caption]) => (
+              <div key={key} className={"xe-diff-card xe-diff-" + key}>
+                <span className="xe-diff-label">{title}</span>
+                <span className="xe-diff-num">{diff[key].length}</span>
+                <span className="xe-diff-cap">{caption}</span>
+              </div>
+            ))}
+          </div>
+
+          {sections.map(([key, title, empty]) => (
+            <section key={key} className="xe-section" aria-label={title}>
+              <h2>
+                {title} <span className="tally">{diff[key].length}</span>
+              </h2>
+              <Findings
+                rows={diff[key]}
+                onOpen={onOpen}
+                empty={empty}
+                status={(f) => {
+                  const item = verdictFor(v, f.id);
+                  return (
+                    item && (
+                      <>
+                        <b>{verdicts[item.verdict] ?? item.verdict}</b>
+                        <span>{cleanCopy(item.note)}</span>
+                      </>
+                    )
+                  );
+                }}
+              />
+            </section>
+          ))}
+        </>
+      )}
+    </div>
   );
 }

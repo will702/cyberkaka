@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { plural, short, when, type Ledger } from "./lib.ts";
+import { cleanCopy, plural, short, when, type Ledger } from "./lib.ts";
 import { Seal } from "./seal.tsx";
 
 export function LedgerPage({
@@ -10,11 +10,18 @@ export function LedgerPage({
   project: string;
 }) {
   const [receipt, setReceipt] = useState("");
-  if (!ledger) return <p className="empty">The log could not be loaded yet.</p>;
+  if (!ledger) {
+    return (
+      <div className="xe-empty-stage">
+        <p>The log could not be loaded yet.</p>
+      </div>
+    );
+  }
   const { entries, check } = ledger;
   const last = entries.at(-1);
   const wanted = receipt.toLowerCase().match(/[0-9a-f]{64}/)?.[0];
   const found = entries.find((e) => e.hash === wanted);
+
   const save = () => {
     if (!last?.hash) return;
     const { version, created, hash } = last;
@@ -29,8 +36,9 @@ export function LedgerPage({
     a.click();
     setTimeout(() => URL.revokeObjectURL(url));
   };
+
   return (
-    <>
+    <div className="xe-stack">
       <div className="page-head">
         <h1>Ledger</h1>
         <p>
@@ -38,6 +46,7 @@ export function LedgerPage({
           it. Your browser recalculated the whole log just now.
         </p>
       </div>
+
       <div
         className={
           "verdict" + (check ? (check.ok ? " verified" : " broken") : "")
@@ -74,6 +83,7 @@ export function LedgerPage({
           Save receipt
         </button>
       </div>
+
       <section className="receipt" aria-labelledby="receipt-title">
         <h2 id="receipt-title">Check an old receipt</h2>
         <p>
@@ -95,39 +105,50 @@ export function LedgerPage({
             (!wanted
               ? "That does not contain a 64-character hash."
               : found
-                ? "Match. This is entry " + found.version + ", " + when(found.created) + "."
+                ? "Match. This is entry " +
+                  found.version +
+                  ", " +
+                  when(found.created) +
+                  "."
                 : "No entry has this hash. The receipt is from another workspace, or the log was rewritten.")}
         </p>
       </section>
-      <section aria-labelledby="entries-title">
+
+      <section className="xe-section" aria-labelledby="entries-title">
         <h2 id="entries-title">Entries</h2>
-        <ol className="chain">
-          {entries.toReversed().map((e) => (
-            <li
-              key={e.version}
-              className={e.version === check?.broken ? "broken" : undefined}
-            >
-              {e.hash ? <Seal hash={e.hash} /> : <span className="seal" />}
-              <div>
-                <p>{e.event.split(" · ")[0]}</p>
-                {e.event.includes(" · ") && (
-                  <p className="chain-detail">
-                    {e.event.slice(e.event.indexOf(" · ") + 3)}
-                  </p>
-                )}
-                <p className="chain-meta">
-                  Entry {e.version}, {when(e.created)}
-                  {e.hash ? (
-                    <code title={e.hash}>{short(e.hash)}</code>
-                  ) : (
-                    " (not sealed)"
-                  )}
-                </p>
-              </div>
-            </li>
-          ))}
-        </ol>
+        <div className="xe-audit-ledger">
+          <ol className="chain">
+            {entries.toReversed().map((e) => {
+              const parts = e.event.split(" \u00b7 ");
+              const headEvent = cleanCopy(parts[0]);
+              const tailEvent =
+                parts.length > 1 ? cleanCopy(parts.slice(1).join(" / ")) : "";
+              return (
+                <li
+                  key={e.version}
+                  className={e.version === check?.broken ? "broken" : undefined}
+                >
+                  {e.hash ? <Seal hash={e.hash} /> : <span className="seal" />}
+                  <div>
+                    <p>{headEvent}</p>
+                    {tailEvent && <p className="chain-detail">{tailEvent}</p>}
+                    <p className="chain-meta">
+                      <span>
+                        Entry {e.version}, {when(e.created)}
+                      </span>
+                      {e.hash ? (
+                        <code title={e.hash}>{short(e.hash)}</code>
+                      ) : (
+                        <span>(not sealed)</span>
+                      )}
+                    </p>
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
       </section>
-    </>
+    </div>
   );
 }

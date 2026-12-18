@@ -1,16 +1,17 @@
 import "./src/zod.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import "@fontsource-variable/source-serif-4/opsz.css";
-import "@fontsource-variable/geist";
-import "@fontsource-variable/jetbrains-mono";
-import { ChatCircle, UploadSimple } from "@phosphor-icons/react";
+import "@fontsource-variable/rethink-sans";
+import "@fontsource-variable/rethink-sans/wght-italic.css";
+import "@fontsource-variable/manrope";
+import { CaretDown } from "@phosphor-icons/react";
 import type { View } from "../../packages/shared/state.ts";
 import type { Finding } from "../../packages/reports/index.ts";
 import {
   api,
   loadLedger,
   pages,
+  resolveRoute,
   type Ledger,
   type Page,
   type Sync,
@@ -26,17 +27,12 @@ import { Chat } from "./src/chat.tsx";
 import { Sheet, type Open } from "./src/sheet.tsx";
 import "./style.css";
 
-const names: Record<Page, string> = {
+const NAV_LABELS: Record<Page, string> = {
   review: "Review",
   tickets: "Tickets",
   compare: "Compare",
   ledger: "Ledger",
   connect: "Connect",
-};
-const route = (): Page | undefined => {
-  const [root, page] = location.hash.slice(1).split("/");
-  if (root !== "console") return;
-  return pages.find((p) => p === page) ?? "review";
 };
 
 function App() {
@@ -44,7 +40,7 @@ function App() {
   const [ledger, setLedger] = useState<Ledger>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
-  const [page, setPage] = useState(route);
+  const [page, setPage] = useState<Page | undefined>(() => resolveRoute());
   const [open, setOpen] = useState<Open>();
   const [chat, setChat] = useState(false);
   const [secret, setSecret] = useState("");
@@ -52,12 +48,11 @@ function App() {
 
   useEffect(() => {
     const change = () => {
-      const next = route();
+      const next = resolveRoute();
       setPage(next);
       setSecret("");
       setError("");
       if (next) scrollTo(0, 0);
-      // Below this width the chat covers the page it would be navigating.
       if (innerWidth < 1200) setChat(false);
     };
     addEventListener("hashchange", change);
@@ -108,127 +103,200 @@ function App() {
     };
   }, [state]);
 
-  if (!state)
+  if (!state) {
     return (
-      <main className="boot">
-        <Wordmark />
-        <p role="status">{error || "Opening your workspace"}</p>
-        {error && (
-          <button type="button" className="button" onClick={() => sync()}>
-            Try again
-          </button>
-        )}
-      </main>
+      <>
+        <div className="xe-film-grain" aria-hidden="true" />
+        <main className="boot">
+          <div className="xe-boot-card">
+            <Wordmark />
+            <p role="status">{error || "Opening your workspace"}</p>
+            {error && (
+              <button
+                type="button"
+                className="button primary"
+                onClick={() => sync()}
+              >
+                Try again
+              </button>
+            )}
+          </div>
+        </main>
+      </>
     );
+  }
 
-  if (!page) return <Landing state={state} ledger={ledger} />;
+  const sheetNode = (
+    <Sheet
+      open={open}
+      state={state}
+      busy={busy}
+      error={error}
+      sync={sync}
+      onError={setError}
+      onClose={() => {
+        setOpen(undefined);
+        setError("");
+      }}
+    />
+  );
+
+  if (!page) {
+    return (
+      <>
+        <div className="xe-scroll-beam" aria-hidden="true" />
+        <div className="xe-film-grain" aria-hidden="true" />
+        <Landing
+          state={state}
+          ledger={ledger}
+          busy={Boolean(busy)}
+          onOpenImport={() => setOpen({ upload: "import" })}
+        />
+        {sheetNode}
+      </>
+    );
+  }
 
   const inspect = (finding: Finding) => setOpen({ finding });
-  const pending =
-    (state.run?.drafts.length ?? 0) - state.decisions.length;
-  const tickets = state.tickets.filter((t) => !t.done).length;
-  const counts: Partial<Record<Page, number>> = { review: pending, tickets };
+  const pending = (state.run?.drafts.length ?? 0) - state.decisions.length;
+  const openTickets = state.tickets.filter((t) => !t.done).length;
+  const counts: Partial<Record<Page, number>> = {
+    review: pending,
+    tickets: openTickets,
+  };
+
   return (
-    <div className={"console" + (chat ? " with-chat" : "")}>
-      <a className="skip" href="#main" onClick={(e) => {
-        e.preventDefault();
-        document.getElementById("main")?.focus();
-      }}>
-        Skip to content
-      </a>
-      <header className="bar">
-        <a href="#" aria-label="Xenon home">
-          <Wordmark />
+    <>
+      <div className="xe-film-grain" aria-hidden="true" />
+      <div className={"console" + (chat ? " with-chat" : "")}>
+        <a
+          className="skip"
+          href="#main"
+          onClick={(e) => {
+            e.preventDefault();
+            document.getElementById("main")?.focus();
+          }}
+        >
+          Skip to content
         </a>
-        <nav aria-label="Workspace">
-          {pages.map((p) => (
-            <a
-              key={p}
-              href={"#console/" + p}
-              aria-current={p === page ? "page" : undefined}
-            >
-              {names[p]}
-              {!!counts[p] && <span className="count">{counts[p]}</span>}
-            </a>
-          ))}
-        </nav>
-        <div className="bar-actions">
-          <button
-            type="button"
-            className="button quiet"
-            aria-expanded={chat}
-            onClick={() => setChat(!chat)}
-          >
-            <ChatCircle aria-hidden="true" />
-            <span>
-              Ask<span className="wide"> the agent</span>
-            </span>
-          </button>
-          <button
-            type="button"
-            className="button quiet"
-            onClick={() => setOpen({ upload: "import" })}
-          >
-            <UploadSimple aria-hidden="true" />
-            <span>
-              Import<span className="wide"> report</span>
-            </span>
-          </button>
+
+        <div className="xe-header-wrap">
+          <header className="bar">
+            <div className="bar-brand">
+              <a href="#product" aria-label="Xenon home">
+                <Wordmark />
+              </a>
+              <span className="xe-bar-sep" aria-hidden="true">
+                /
+              </span>
+              <button
+                type="button"
+                className="xe-project-crumb"
+                aria-label={
+                  state.demo ? `Sample: ${state.project}` : state.project
+                }
+                title="Switch SARIF report or reload PasarKita sample"
+                onClick={() => setOpen({ upload: "import" })}
+              >
+                <span className="xe-crumb-name">{state.project}</span>
+                {state.demo && <span className="xe-crumb-tag">sample</span>}
+                <CaretDown weight="bold" aria-hidden="true" />
+              </button>
+            </div>
+
+            <nav aria-label="Workspace">
+              {pages.map((p) => {
+                const active = p === page;
+                return (
+                  <a
+                    key={p}
+                    href={"#console/" + p}
+                    aria-current={active ? "page" : undefined}
+                  >
+                    <span>{NAV_LABELS[p]}</span>
+                    {!!counts[p] && <span className="count">{counts[p]}</span>}
+                  </a>
+                );
+              })}
+            </nav>
+
+            <div className="bar-actions">
+              <button
+                type="button"
+                className="xe-nav-ghost"
+                aria-expanded={chat}
+                onClick={() => setChat(!chat)}
+              >
+                <span>
+                  Ask<span className="wide"> the agent</span>
+                </span>
+              </button>
+              <button
+                type="button"
+                className="button primary xe-bar-btn"
+                onClick={() => setOpen({ upload: "import" })}
+              >
+                <span>
+                  Import<span className="wide"> report</span>
+                </span>
+              </button>
+            </div>
+          </header>
         </div>
-      </header>
-      <main id="main" tabIndex={-1} key={page}>
-        {error && !open && (
-          <div className="alert" role="alert">
-            <p>{error}</p>
-            <button type="button" className="text-button" onClick={() => sync()}>
-              Reload workspace
-            </button>
-          </div>
-        )}
-        {page === "review" && (
-          <Review state={state} busy={busy} sync={sync} onOpen={inspect} />
-        )}
-        {page === "tickets" && (
-          <Tickets state={state} busy={busy} sync={sync} onOpen={inspect} />
-        )}
-        {page === "compare" && (
-          <Compare
+
+        <main id="main" tabIndex={-1} key={page}>
+          {error && !open && (
+            <div className="alert" role="alert">
+              <p>{error}</p>
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => sync()}
+              >
+                Reload workspace
+              </button>
+            </div>
+          )}
+          {page === "review" && (
+            <Review
+              state={state}
+              busy={busy}
+              sync={sync}
+              onOpen={inspect}
+            />
+          )}
+          {page === "tickets" && (
+            <Tickets state={state} busy={busy} sync={sync} onOpen={inspect} />
+          )}
+          {page === "compare" && (
+            <Compare
+              state={state}
+              busy={busy}
+              sync={sync}
+              onOpen={inspect}
+              onUpload={() => setOpen({ upload: "compare" })}
+            />
+          )}
+          {page === "ledger" && (
+            <LedgerPage ledger={ledger} project={state.project} />
+          )}
+          {page === "connect" && (
+            <Connect ai={state.ai} secret={secret} busy={busy} sync={sync} />
+          )}
+        </main>
+
+        {chat && (
+          <Chat
             state={state}
             busy={busy}
             sync={sync}
             onOpen={inspect}
-            onUpload={() => setOpen({ upload: "compare" })}
+            onClose={closeChat}
           />
         )}
-        {page === "ledger" && (
-          <LedgerPage ledger={ledger} project={state.project} />
-        )}
-        {page === "connect" && (
-          <Connect ai={state.ai} secret={secret} busy={busy} sync={sync} />
-        )}
-      </main>
-      {chat && (
-        <Chat
-          state={state}
-          busy={busy}
-          sync={sync}
-          onOpen={inspect}
-          onClose={closeChat}
-        />
-      )}
-      <Sheet
-        open={open}
-        state={state}
-        busy={busy}
-        error={error}
-        sync={sync}
-        onError={setError}
-        onClose={() => {
-          setOpen(undefined);
-          setError("");
-        }}
-      />
-    </div>
+        {sheetNode}
+      </div>
+    </>
   );
 }
 

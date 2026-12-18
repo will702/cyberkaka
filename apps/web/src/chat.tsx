@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { X } from "@phosphor-icons/react";
 import type { View } from "../../../packages/shared/state.ts";
 import type { Finding } from "../../../packages/reports/index.ts";
-import type { Sync } from "./lib.ts";
+import { cleanCopy, type Sync } from "./lib.ts";
 
 export function Chat({
   state,
@@ -21,11 +21,13 @@ export function Chat({
     end = useRef<HTMLDivElement>(null);
   const chat = state.chat ?? [];
   const all = [...state.findings, ...(state.after ?? [])];
+
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
     panel.current?.focus();
     return () => before?.focus();
   }, []);
+
   useEffect(() => {
     const escape = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !document.querySelector("dialog[open]"))
@@ -34,9 +36,11 @@ export function Chat({
     addEventListener("keydown", escape);
     return () => removeEventListener("keydown", escape);
   }, [onClose]);
+
   useEffect(() => {
     end.current?.scrollIntoView?.({ block: "nearest" });
   }, [chat.length, busy]);
+
   return (
     <aside
       ref={panel}
@@ -72,8 +76,8 @@ export function Chat({
         )}
         {chat.map((m) => (
           <article key={m.id}>
-            <h3>{m.question}</h3>
-            <p>{m.answer}</p>
+            <h3>{cleanCopy(m.question)}</h3>
+            <p>{cleanCopy(m.answer)}</p>
             {m.cites.length ? (
               <div className="cites">
                 {m.cites.map((id) => {

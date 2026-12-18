@@ -1,12 +1,94 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import {
+  ArrowRight,
+  ArrowUpRight,
+  CaretDown,
+  MagnifyingGlass,
+} from "@phosphor-icons/react";
 import type { View } from "../../../packages/shared/state.ts";
 import type { Finding } from "../../../packages/reports/index.ts";
 import type { Draft } from "../../../packages/agent/index.ts";
 import { category, cwes } from "../../../packages/agent/knowledge.ts";
-import { levels, place, plural, type Sync } from "./lib.ts";
+import { cleanCopy, place, plural, type Sync } from "./lib.ts";
 import { Findings, Level } from "./parts.tsx";
+import { InteractiveConstellation } from "./constellation.tsx";
 
 const goals = ["Prioritize release risk", "Inspect conflicting evidence"];
+const FILTER_LEVELS = [
+  { key: "", label: "All" },
+  { key: "error", label: "Critical" },
+  { key: "warning", label: "Warning" },
+  { key: "note", label: "Note" },
+] as const;
+
+/**
+ * DPR-scaled 2D Canvas radial arc gauge visualizing live severity distribution
+ * (Fey / Wiz dark analytics aesthetic, zero inline styles for CSP 'self').
+ */
+function SeverityRingChart({ findings }: { findings: Finding[] }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const errorCount = findings.filter((f) => f.level === "error").length;
+  const warningCount = findings.filter((f) => f.level === "warning").length;
+  const noteCount = Math.max(0, findings.length - errorCount - warningCount);
+
+  useEffect(() => {
+    const canvas = ref.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const size = canvas.clientWidth || 132;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.floor(size * dpr);
+    canvas.height = Math.floor(size * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, size, size);
+
+    const cx = size / 2;
+    const cy = size / 2;
+    const radius = size * 0.4;
+    const thickness = 11;
+
+    // Matte recessed background ring
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.05)";
+    ctx.lineWidth = thickness;
+    ctx.stroke();
+
+    const total = Math.max(1, errorCount + warningCount + noteCount);
+    const segments = [
+      { count: errorCount, color: "#fb7185" },
+      { count: warningCount, color: "#fbbf24" },
+      { count: noteCount, color: "#60a5fa" },
+    ].filter((s) => s.count > 0);
+
+    const gap = segments.length > 1 ? 0.14 : 0;
+    const usable = Math.max(0.2, Math.PI * 2 - gap * segments.length);
+    let angle = -Math.PI / 2;
+
+    for (const seg of segments) {
+      const span = (seg.count / total) * usable;
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius, angle, angle + span);
+      ctx.strokeStyle = seg.color;
+      ctx.lineWidth = thickness;
+      ctx.lineCap = "round";
+      ctx.stroke();
+      angle += span + gap;
+    }
+  }, [errorCount, warningCount, noteCount]);
+
+  return (
+    <div className="xe-ring-wrap">
+      <canvas ref={ref} className="xe-ring-canvas" aria-hidden="true" />
+      <div className="xe-ring-center">
+        <strong>{findings.length}</strong>
+        <span>findings</span>
+      </div>
+    </div>
+  );
+}
 
 export function Review({
   state,
@@ -19,10 +101,17 @@ export function Review({
   sync: Sync;
   onOpen: (f: Finding) => void;
 }) {
-  const { findings, run, decisions } = state;
+  const { findings, run, decisions, tickets } = state;
   const [query, setQuery] = useState("");
   const [level, setLevel] = useState("");
+  const [hoveredId, setHoveredId] = useState("");
+  const [focusedIndex, setFocusedIndex] = useState(-1);
+  const searchRef = useRef<HTMLInputElement>(null);
+
   const entries = findings.reduce((n, f) => n + f.refs.length, 0);
+  const openTickets = tickets.filter((t) => !t.done).length;
+  const errorCount = findings.filter((f) => f.level === "error").length;
+  const warningCount = findings.filter((f) => f.level === "warning").length;
   const decided = (id: string) => decisions.find((d) => d.id === id);
   const pending = run?.drafts.filter((d) => !decided(d.id)) ?? [];
   const q = query.trim().toLowerCase();
@@ -31,6 +120,51 @@ export function Review({
       (!level || f.level === level) &&
       (f.id + f.title + f.rule + f.path).toLowerCase().includes(q),
   );
+
+  useEffect(() => {
+    setFocusedIndex((prev) =>
+      rows.length === 0 ? -1 : Math.min(prev, rows.length - 1),
+    );
+  }, [rows.length]);
+
+  const keyState = useRef({ rows, focusedIndex, onOpen });
+  keyState.current = { rows, focusedIndex, onOpen };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (document.querySelector("dialog[open]")) return;
+      const target = e.target as HTMLElement | null;
+      const inField =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+      if (inField || e.metaKey || e.ctrlKey || e.altKey) return;
+
+      const { rows: list, focusedIndex: idx, onOpen: openFinding } =
+        keyState.current;
+      if (e.key === "/") {
+        e.preventDefault();
+        searchRef.current?.focus();
+      } else if ((e.key === "j" || e.key === "ArrowDown") && list.length > 0) {
+        e.preventDefault();
+        setFocusedIndex((prev) =>
+          prev < 0 ? 0 : Math.min(list.length - 1, prev + 1),
+        );
+      } else if ((e.key === "k" || e.key === "ArrowUp") && list.length > 0) {
+        e.preventDefault();
+        setFocusedIndex((prev) => (prev <= 0 ? 0 : prev - 1));
+      } else if (e.key === "Enter" && idx >= 0 && list[idx]) {
+        if (target?.closest(".row")) return;
+        e.preventDefault();
+        openFinding(list[idx]);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   const status = (f: Finding) => {
     const d = decided(f.id);
     if (d) return d.ticket ? "Approved, " + d.ticket : "Declined";
@@ -38,171 +172,312 @@ export function Review({
     if (run?.deferred?.some((v) => v.id === f.id)) return "Deferred";
     return plural(f.refs.length, "entry", "entries");
   };
-  return (
-    <>
-      <div className="page-head">
-        <h1>{state.project}</h1>
-        <p>
-          {plural(entries, "report entry", "report entries")} grouped into{" "}
-          {plural(findings.length, "finding")}.
-          {state.demo && " This is synthetic sample data."}
-        </p>
-      </div>
 
-      <section className="agent" aria-labelledby="agent-title">
-        <h2 id="agent-title">Agent analysis</h2>
-        {decisions.length > 0 ? (
-          <p>
-            Decisions have started on this report. Import a new report to run
-            another analysis.
-          </p>
-        ) : (
-          <form
-            className="agent-form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const data = new FormData(e.currentTarget);
-              void sync("analyze", {
-                goal: String(data.get("goal")).trim() || undefined,
-                maxProposals: Number(data.get("max")),
-              });
-            }}
-          >
-            <label className="grow">
-              Goal
-              <input
-                name="goal"
-                list="goals"
-                maxLength={300}
-                defaultValue={run?.goal ?? goals[0]}
-              />
-              <datalist id="goals">
-                {goals.map((g) => (
-                  <option key={g} value={g} />
-                ))}
-              </datalist>
-            </label>
-            <label>
-              Proposals
-              <select name="max" defaultValue="3">
-                {[1, 3, 5, 10].map((n) => (
-                  <option key={n} value={n}>
-                    Up to {n}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button
-              type="submit"
-              className={"button" + (run ? " quiet" : " primary")}
-              disabled={!!busy}
+  const nextTicketNum = tickets.length + 1;
+
+  return (
+    <div className="xe-stack">
+      {/* Band 1: Open Project Header + Borderless Matte Triage Command Bar */}
+      <section className="xe-console-top" aria-label="Release overview">
+        <div className="xe-console-head">
+          <div>
+            <h1>{state.project}</h1>
+            <p className="xe-console-sub">
+              {plural(entries, "report entry", "report entries")} grouped into{" "}
+              {plural(findings.length, "finding")}.
+              {state.demo && " This is synthetic sample data."}
+            </p>
+          </div>
+          <div className="xe-console-links">
+            <span
+              className={
+                "xe-posture-badge " + (errorCount > 0 ? "hold" : "clear")
+              }
             >
-              {busy === "analyze"
-                ? "Analyzing"
-                : run
-                  ? "Run again"
-                  : "Run analysis"}
-            </button>
-          </form>
-        )}
-        <p className="hint" role="status">
-          {busy === "analyze"
-            ? "The agent is reading evidence. This can take up to 90 seconds."
-            : state.ai
-              ? "Gemini reads aliased paths and cleaned titles. It cannot open or close tickets."
-              : "No Gemini key is set, so fixed local rules rank by reported severity. Nothing leaves this server."}
-        </p>
-        {run && (
-          <div className="run">
-            {run.summary && <p className="run-summary">{run.summary}</p>}
-            {run.truncated && (
-              <p className="alert">
-                The agent reached its step limit, so this run is incomplete.
-                Check the steps before you decide.
-              </p>
-            )}
-            <details>
-              <summary>
-                {run.mode}, {plural(run.trace.length, "step")},{" "}
+              {errorCount > 0
+                ? `${errorCount} critical blocker`
+                : "Release clear"}
+            </span>
+            <a href="#console/ledger" className="text-button">
+              <span>Sealed ledger</span>
+              <ArrowUpRight weight="bold" aria-hidden="true" />
+            </a>
+          </div>
+        </div>
+
+        <div className="xe-triage-bar">
+          {decisions.length > 0 ? (
+            <p className="hint">
+              Decisions have started on this report. Import a new report to run
+              another analysis.
+            </p>
+          ) : (
+            <form
+              className="agent-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const data = new FormData(e.currentTarget);
+                void sync("analyze", {
+                  goal: String(data.get("goal")).trim() || undefined,
+                  maxProposals: Number(data.get("max")),
+                });
+              }}
+            >
+              <label className="grow">
+                Goal
+                <input
+                  name="goal"
+                  list="goals"
+                  maxLength={300}
+                  defaultValue={run?.goal ?? goals[0]}
+                />
+                <datalist id="goals">
+                  {goals.map((g) => (
+                    <option key={g} value={g} />
+                  ))}
+                </datalist>
+              </label>
+              <label>
+                Proposals
+                <span className="xe-select-wrap">
+                  <select name="max" defaultValue="3">
+                    {[1, 3, 5, 10].map((n) => (
+                      <option key={n} value={n}>
+                        Up to {n}
+                      </option>
+                    ))}
+                  </select>
+                  <CaretDown
+                    weight="bold"
+                    className="xe-select-caret"
+                    aria-hidden="true"
+                  />
+                </span>
+              </label>
+              <button
+                type="submit"
+                className={"button" + (run ? " quiet" : " primary")}
+                disabled={!!busy}
+              >
+                <span>
+                  {busy === "analyze"
+                    ? "Analyzing"
+                    : run
+                      ? "Run again"
+                      : "Run analysis"}
+                </span>
+                <ArrowRight weight="bold" aria-hidden="true" />
+              </button>
+            </form>
+          )}
+
+          <p className="hint" role="status">
+            {busy === "analyze"
+              ? "Reading evidence and ranking priorities. This can take up to 90 seconds."
+              : state.ai
+                ? "Paths are masked before analysis. Only a human reviewer can open or close tickets."
+                : "Deterministic local ranking is active. File paths never leave this server."}
+          </p>
+        </div>
+      </section>
+
+      {/* Band 2: 2-Column Fey / Wiz Tonal Analytics Bento */}
+      <section className="xe-analytics-grid" aria-label="Release telemetry">
+        <div className="xe-posture-card">
+          <div className="xe-posture-head">
+            <h2>Release Posture</h2>
+            <p className="xe-matrix-sub">
+              Deduplicated from {entries} raw scanner alerts
+            </p>
+          </div>
+
+          <div className="xe-posture-body">
+            <SeverityRingChart findings={findings} />
+
+            <div className="xe-stat-grid">
+              <a href="#findings-title" className="xe-stat-tile">
+                <span className="xe-stat-label">Unique findings</span>
+                <strong className="xe-stat-num">{findings.length}</strong>
+                <span className="xe-stat-note">{entries} raw entries</span>
+              </a>
+              <a href="#findings-title" className="xe-stat-tile">
+                <span className="xe-stat-label">Critical &amp; warnings</span>
+                <strong className="xe-stat-num">
+                  {errorCount + warningCount}
+                </strong>
+                <span className="xe-stat-note">
+                  {errorCount} critical, {warningCount} warn
+                </span>
+              </a>
+              <a href="#decide-title" className="xe-stat-tile">
+                <span className="xe-stat-label">Awaiting review</span>
+                <strong className="xe-stat-num">{pending.length}</strong>
+                <span className="xe-stat-note">
+                  {run ? "sign-off needed" : "run to generate"}
+                </span>
+              </a>
+              <a href="#console/tickets" className="xe-stat-tile">
+                <span className="xe-stat-label">Open tickets</span>
+                <strong className="xe-stat-num">{openTickets}</strong>
+                <span className="xe-stat-note">
+                  {tickets.length} tracked total
+                </span>
+              </a>
+            </div>
+          </div>
+        </div>
+
+        <InteractiveConstellation
+          findings={findings}
+          hoveredId={hoveredId}
+          onHoverFinding={setHoveredId}
+          onSelectFinding={onOpen}
+        />
+      </section>
+
+      {/* Execution Trace Band */}
+      {run && (
+        <section className="xe-trace-band" aria-label="Execution trace">
+          <div className="xe-band-head">
+            <div>
+              <h2>Execution Trace</h2>
+              {run.summary && (
+                <p className="run-summary">{cleanCopy(run.summary)}</p>
+              )}
+            </div>
+            <div className="xe-meta-cluster">
+              <span className="xe-meta-inline">
+                {plural(run.trace.length, "step")} /{" "}
                 {run.duration < 100
                   ? "under 0.1 s"
                   : (run.duration / 1000).toFixed(1) + " s"}
-                {run.usage &&
-                  ", " +
-                    (run.usage.input + run.usage.output).toLocaleString("en") +
-                    " tokens"}
-              </summary>
-              <ol className="trace">
-                {run.trace.map((step, i) => {
-                  const [tool, ...detail] = step.split(" · ");
-                  return (
-                    <li key={i}>
-                      <code>{tool}</code> {detail.join(", ")}
-                    </li>
-                  );
-                })}
-              </ol>
-            </details>
+                {run.usage
+                  ? ` / ${(run.usage.input + run.usage.output).toLocaleString("en")} tokens`
+                  : ""}
+              </span>
+            </div>
           </div>
-        )}
-      </section>
 
-      {run && (
-        <section aria-labelledby="decide-title">
-          <h2 id="decide-title">
-            {pending.length
-              ? plural(pending.length, "proposal") + " waiting for you"
-              : "Every proposal is decided"}
-          </h2>
-          {pending.length ? (
-            pending.map((d) => (
-              <Proposal
-                key={(run.id ?? state.report) + d.id}
-                draft={d}
-                finding={findings.find((f) => f.id === d.id)!}
-                busy={busy}
-                sync={sync}
-                onOpen={onOpen}
-              />
-            ))
-          ) : (
-            <p>
-              <a href="#console/tickets">Go to tickets</a> or{" "}
-              <a href="#console/compare">compare a follow-up report</a>.
+          {run.truncated && (
+            <p className="alert">
+              The agent reached its step limit, so this run is incomplete. Check
+              the steps before you decide.
             </p>
+          )}
+
+          <div className="xe-trace-row">
+            {run.trace.map((step, i) => {
+              const [tool, ...detail] = step.split(" \u00b7 ");
+              return (
+                <div key={i} className="xe-trace-node">
+                  <span className="xe-trace-fn">
+                    <code>{cleanCopy(tool)}</code>
+                  </span>
+                  <span className="xe-trace-desc">
+                    {cleanCopy(detail.join(", "))}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Human Approval Queue */}
+      {run && (
+        <section className="xe-section" aria-labelledby="decide-title">
+          <div className="xe-gate-section-head">
+            <h2 id="decide-title">
+              {pending.length
+                ? plural(pending.length, "proposal") + " waiting for you"
+                : "Every proposal is decided"}
+            </h2>
+            <span className="xe-meta-inline">
+              Web-only approval gate (CLI &amp; MCP HTTP 403)
+            </span>
+          </div>
+
+          {pending.length ? (
+            <div className="xe-review-stack">
+              {pending.map((d, idx) => (
+                <Proposal
+                  key={(run.id ?? state.report) + d.id}
+                  draft={d}
+                  finding={findings.find((f) => f.id === d.id)!}
+                  nextTicket={"TK-" + (nextTicketNum + idx)}
+                  busy={busy}
+                  sync={sync}
+                  onOpen={onOpen}
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="xe-decided-next">
+              <p>
+                <a href="#console/tickets">Go to tickets</a> or{" "}
+                <a href="#console/compare">compare a follow-up report</a>.
+              </p>
+            </div>
           )}
         </section>
       )}
 
-      <section aria-labelledby="findings-title">
-        <div className="section-head">
-          <h2 id="findings-title">Findings</h2>
-          <div className="filters">
-            <input
-              type="search"
-              aria-label="Search findings"
-              placeholder="Search title, rule or path"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-            <select
-              aria-label="Severity"
-              value={level}
-              onChange={(e) => setLevel(e.target.value)}
+      {/* High-Speed Findings Ledger */}
+      <section className="xe-section" aria-labelledby="findings-title">
+        <div className="xe-toolbar">
+          <div className="xe-findings-head">
+            <h2 id="findings-title">Findings</h2>
+            <span className="xe-kbd-hints" aria-hidden="true">
+              <kbd className="xe-kbd">j</kbd>
+              <kbd className="xe-kbd">k</kbd> step
+              <kbd className="xe-kbd">Enter</kbd> inspect
+              <kbd className="xe-kbd">/</kbd> search
+            </span>
+          </div>
+
+          <div className="xe-toolbar-right">
+            <div
+              className="xe-seg-group"
+              role="group"
+              aria-label="Filter by severity"
             >
-              <option value="">All severities</option>
-              {["error", "warning", "note"].map((l) => (
-                <option key={l} value={l}>
-                  {levels[l]}
-                </option>
+              {FILTER_LEVELS.map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  className={
+                    "xe-seg-btn" + (level === opt.key ? " active" : "")
+                  }
+                  onClick={() => setLevel(opt.key)}
+                >
+                  {opt.label}
+                </button>
               ))}
-            </select>
+            </div>
+
+            <label className="xe-search-wrap">
+              <MagnifyingGlass weight="regular" aria-hidden="true" />
+              <input
+                ref={searchRef}
+                className="xe-search-input"
+                type="search"
+                aria-label="Search findings"
+                placeholder="Search title, rule or path"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </label>
           </div>
         </div>
+
         <Findings
           rows={rows}
           onOpen={onOpen}
           status={status}
+          focusedIndex={focusedIndex}
+          highlightedId={hoveredId}
+          onFocusIndex={setFocusedIndex}
+          onHoverId={setHoveredId}
           empty={
             findings.length
               ? "No finding matches this search."
@@ -210,32 +485,40 @@ export function Review({
           }
         />
       </section>
-    </>
+    </div>
   );
 }
 
 function Proposal({
   draft,
   finding,
+  nextTicket,
   busy,
   sync,
   onOpen,
 }: {
   draft: Draft;
   finding: Finding;
+  nextTicket: string;
   busy: string;
   sync: Sync;
   onOpen: (f: Finding) => void;
 }) {
+  const [owner, setOwner] = useState(draft.owner);
+  const [action, setAction] = useState(draft.action);
+  const [check, setCheck] = useState(draft.check);
+
   return (
     <article className="proposal">
       <div className="proposal-why">
-        <Level level={finding.level} />
-        <h3>{finding.title}</h3>
-        <code>
-          {draft.id} {place(finding)}
-        </code>
-        <p>{draft.why}</p>
+        <div className="xe-proposal-meta">
+          <Level level={finding.level} />
+          <code>{draft.id}</code>
+          <code>{finding.rule}</code>
+        </div>
+        <h3>{cleanCopy(finding.title)}</h3>
+        <code>{place(finding)}</code>
+        <p>{cleanCopy(draft.why)}</p>
         <dl>
           {draft.category && (
             <div>
@@ -260,6 +543,18 @@ function Proposal({
             </div>
           )}
         </dl>
+
+        <div className="xe-mint-preview" aria-label="Ticket preview">
+          <div className="xe-mint-head">
+            <span className="xe-pane-label">Ticket minted on approval</span>
+            <code>{nextTicket}</code>
+          </div>
+          <p className="xe-mint-owner">Owner: {owner || "Unassigned"}</p>
+          <p className="xe-mint-line">
+            {action || "No remediation action set."}
+          </p>
+        </div>
+
         <button
           type="button"
           className="text-button"
@@ -268,6 +563,7 @@ function Proposal({
           See the evidence
         </button>
       </div>
+
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -283,14 +579,21 @@ function Proposal({
       >
         <label>
           Owner
-          <input name="owner" maxLength={60} defaultValue={draft.owner} required />
+          <input
+            name="owner"
+            maxLength={60}
+            value={owner}
+            onChange={(e) => setOwner(e.target.value)}
+            required
+          />
         </label>
         <label>
           What to do
           <textarea
             name="action"
             maxLength={450}
-            defaultValue={draft.action}
+            value={action}
+            onChange={(e) => setAction(e.target.value)}
             required
           />
         </label>
@@ -299,7 +602,8 @@ function Proposal({
           <textarea
             name="check"
             maxLength={450}
-            defaultValue={draft.check}
+            value={check}
+            onChange={(e) => setCheck(e.target.value)}
             required
           />
         </label>
@@ -314,7 +618,7 @@ function Proposal({
           </button>
           <button
             type="submit"
-            className="button quiet"
+            className="button decline"
             value="rejected"
             disabled={!!busy}
           >

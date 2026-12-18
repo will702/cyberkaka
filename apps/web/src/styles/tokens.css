@@ -1,0 +1,101 @@
+/* ==========================================================================
+   XENON // OPTICAL PLASMA - Borderless Obsidian-Sapphire Specular Tokens
+   Self-hosted Rethink Sans Variable, Manrope Variable, IBM Plex Mono.
+   Zero 1px solid wireframe boxes. Zero status dots. CSP default-src 'self'.
+   ========================================================================== */
+
+:root {
+  /* Refined Neo-Grotesk + Technical Typography Trio */
+  --xe-font-display:
+    "Rethink Sans Variable",
+    -apple-system,
+    BlinkMacSystemFont,
+    sans-serif;
+  --xe-font-sans:
+    "Manrope Variable",
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
+  --xe-font-mono:
+    "Manrope Variable",
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
+
+  /* 4pt / 8pt Mathematical Spacing Scale */
+  --xe-space-1: 4px;
+  --xe-space-2: 8px;
+  --xe-space-3: 12px;
+  --xe-space-4: 16px;
+  --xe-space-5: 20px;
+  --xe-space-6: 24px;
+  --xe-space-8: 32px;
+  --xe-space-10: 40px;
+  --xe-space-12: 48px;
+  --xe-space-16: 64px;
+  --xe-space-20: 80px;
+
+  /* Shared Architectural Container */
+  --xe-container: 1200px;
+  --xe-console-container: 1260px;
+  --xe-gutter: clamp(16px, 3vw, 28px);
+
+  /* Deep Obsidian-Sapphire Tonal Glass Surfaces (Zero 1px Wireframe Outlines) */
+  --xe-void: #04060b;
+  --xe-canvas: #070910;
+  --xe-well: rgba(8, 12, 22, 0.88);
+  --xe-surface-1: rgba(14, 20, 36, 0.78);
+  --xe-surface-2: rgba(20, 29, 50, 0.86);
+  --xe-surface-3: rgba(30, 42, 70, 0.94);
+  --xe-surface-solid: #0f1626;
+
+  /* Luminous Alabaster Inks & Pearl-Ice Primary CTA */
+  --xe-ink: #f4f7fc;
+  --xe-ink-secondary: #a4b2c8;
+  --xe-ink-muted: #6c7b94;
+  --xe-cta-bg: #f4f7fc;
+  --xe-cta-hover: #ffffff;
+  --xe-cta-ink: #050811;
+
+  /* Chromatic Xenon Plasma Palette (Cobalt + Cyan + Ice, Zero Purple Slop) */
+  --xe-cobalt: #2563eb;
+  --xe-accent: #38bdf8;
+  --xe-ice: #bae6fd;
+  --xe-accent-soft: rgba(56, 189, 248, 0.14);
+  --xe-accent-faint: rgba(56, 189, 248, 0.08);
+
+  /* Semantic Triage Inks */
+  --xe-critical: #fb7185;
+  --xe-critical-soft: rgba(251, 113, 133, 0.16);
+  --xe-warning: #fbbf24;
+  --xe-warning-soft: rgba(251, 191, 36, 0.16);
+  --xe-advisory: #60a5fa;
+  --xe-advisory-soft: rgba(96, 165, 250, 0.16);
+  --xe-verified: #34d399;
+  --xe-verified-soft: rgba(52, 211, 153, 0.16);
+
+  /* Shape Lock */
+  --xe-radius-panel: 20px;
+  --xe-radius-card: 14px;
+  --xe-radius-control: 10px;
+  --xe-radius-pill: 999px;
+
+  /* Specular Rim Catch & Ambient Depth Shadows */
+  --xe-rim-light:
+    inset 0 1px 0 rgba(255, 255, 255, 0.11),
+    inset 1px 0 0 rgba(255, 255, 255, 0.04);
+  --xe-divider: rgba(244, 247, 252, 0.065);
+  --xe-shadow-float: 0 26px 68px -18px rgba(1, 4, 14, 0.84);
+  --xe-shadow-card: 0 16px 40px -12px rgba(1, 4, 14, 0.65);
+  --xe-shadow-accent: 0 12px 32px -6px rgba(56, 189, 248, 0.46);
+  --xe-shadow-dialog: 0 36px 96px -16px rgba(1, 3, 10, 0.94);
+
+  /* Damped Mechanical Lens Motion */
+  --xe-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --xe-fast: 160ms;
+  --xe-med: 320ms;
+
+  color-scheme: dark;
+}
