@@ -36,6 +36,8 @@ export const jobsOn = (env: Env) =>
 /** Production checks need a runner, so they also need jobs. */
 export const sitesOn = (env: Env) =>
   jobsOn(env) && (env.XENON_FEATURES ?? "").split(",").some((v) => v.trim() === "sites");
+export const infraOn = (env: Env) =>
+  jobsOn(env) && (env.XENON_FEATURES ?? "").split(",").some((v) => v.trim() === "infra");
 export const jobs = new Hono<{ Bindings: Env }>();
 jobs.all("/:step?", async (c) => {
   const step = c.req.param("step") ?? "jobs";
@@ -81,6 +83,7 @@ jobs.all("/:step?", async (c) => {
         .all<{ results: string | null }>());
     return c.json({
       version: row.version,
+      infra: infraOn(c.env),
       ...(sites ? { sites: sites.results.map((s) => ({ ...s, results: s.results ? JSON.parse(s.results) : [] })) } : {}),
       fixes: fixes.results.map((f) => ({ ...f, states: proofs.results.filter((p) => p.fix === f.id) })),
       runners: runners.results,
@@ -188,6 +191,7 @@ jobs.all("/:step?", async (c) => {
       )
       .bind(input.job, input.n, row.id)
       .first<Pending>();
+    if (wanted?.action === "change-infrastructure" && !infraOn(c.env)) throw refuse("This server changes no infrastructure.");
     if (!wanted || gate(wanted.action) === "auto" || wanted.base === null || wanted.target === null)
       throw refuse("That step is not waiting for approval.");
     // The person approves the plan on their screen, not whatever replaced it since.

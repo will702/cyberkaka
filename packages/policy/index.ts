@@ -30,7 +30,7 @@ const rules: Record<Actor, ReadonlySet<string>> = {
   "agent:code": new Set(code.keys()),
   "agent:fix": new Set([...fixing, "submit_fix", "false_positive"]),
   // It asks and reports. Approving is for people.
-  runner: new Set(["propose", "claim", "approval", "authorize", "finish", "unknown", "settle", "fixed", "reached", "open-fixes", "site", "site-proof", "site-report", "landed"]),
+  runner: new Set(["propose", "claim", "approval", "authorize", "finish", "unknown", "settle", "fixed", "reached", "open-fixes", "site", "site-proof", "site-report", "landed", "renew"]),
 };
 /** What a step of a job needs before it runs. `confirm` also asks to type the target's name. */
 export type Gate = "auto" | "approve" | "confirm";

@@ -124,7 +124,7 @@ DOMAIN=xenon.contoh.id docker compose --profile https up -d --build
 | `TRUST_PROXY` | `1` di compose | Baca `X-Forwarded-For/Proto` dari reverse proxy. Matikan bila port dibuka langsung ke internet |
 | `RATE_LIMIT`, `RATE_PERIOD` | `30`, `60` | Batas POST per IP per periode (detik) |
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | kosong | Satu kunci Gemini untuk seluruh server |
-| `XENON_FEATURES` | kosong | `providers` mengizinkan kunci model milik pengguna, `custom-url` menambah alamat kompatibel OpenAI, `accounts` mengaktifkan passkey, `checkpoints` menerbitkan catatan, `jobs` mengizinkan runner dan persetujuan push (perlu `accounts`), `sites` mengizinkan pemeriksaan situs produksi (perlu `jobs`) |
+| `XENON_FEATURES` | kosong | `providers` mengizinkan kunci model milik pengguna, `custom-url` menambah alamat kompatibel OpenAI, `accounts` mengaktifkan passkey, `checkpoints` menerbitkan catatan, `jobs` mengizinkan runner dan persetujuan push (perlu `accounts`), `sites` mengizinkan pemeriksaan situs produksi (perlu `jobs`), `infra` mengizinkan perubahan infrastruktur lewat Terraform (perlu `jobs`) |
 | `XENON_SECRET` | kosong | Mengenkripsi kunci pengguna di kuki, minimal 32 karakter. Tanpa ini `providers` tetap mati. Menggantinya membuat kunci tersimpan tidak bisa dibuka lagi |
 | `XENON_ORIGIN` | kosong | Alamat persis situs, wajib untuk `accounts`. Di komputer sendiri pakai `http://localhost:8787`, bukan `127.0.0.1` |
 
@@ -290,6 +290,40 @@ Agar Xenon tahu commit mana yang berjalan, terbitkan `/.well-known/xenon-release
 - **Production-verified:** probe untuk temuan itu pernah memperlihatkan masalahnya pada commit tanpa perbaikan, dan sekarang tidak lagi. Halaman yang error, pindah, atau meminta login tidak dihitung sebagai bukti. Jadi tulis probe **sebelum** perbaikannya di-deploy. `runner start` langsung memeriksa begitu pull request untuk temuan itu terbuka; tanpa itu, jalankan `check` sendiri.
 
 Probe adalah permintaan `GET` yang Anda tulis sendiri. Jangan arahkan ke alamat yang mengubah data. Commit dan digest berasal dari pengakuan situs itu sendiri; Xenon tidak bisa membuktikan bahwa situsnya jujur.
+
+### Mengubah infrastruktur
+
+Perlu `XENON_FEATURES=accounts,jobs,infra`. Xenon menerapkan berkas Terraform yang **sudah di-merge** ke cabang `into`; perubahan infrastruktur dimulai sebagai pull request, bukan panggilan API langsung. Bawaannya untuk Cloudflare:
+
+```json
+"infra": { "dir": "infra", "environment": "production" }
+```
+
+```sh
+export XENON_CF_READ_TOKEN=...   # hanya izin baca
+export XENON_CF_WRITE_TOKEN=...  # izin ubah, sesempit mungkin
+node apps/cli/main.ts runner infra toko            # atau tambah SHA commit untuk kembali ke versi lama
+```
+
+Urutannya: baca keadaan dengan token baca → buat rencana → tampilkan apa yang berubah, apa yang **tidak bisa dibatalkan** (hapus dan ganti), dan cara kembali → Anda menyetujui dengan passkey di **Connect** → runner membaca ulang dan hanya menerapkan bila rencananya masih persis sama → token ubah baru masuk untuk `terraform apply` → runner memeriksa lagi dengan token baca. Bila pemeriksaan gagal, runner menyebut commit sebelumnya; kembali ke sana adalah rencana baru yang Anda setujui lagi. Runner menolak bila kedua token sama.
+
+Yang ditolak sebelum token ada: provider di luar daftar `providers`, provider yang dibawa repositori sendiri, dan `provisioner`. Provider diunduh tanpa token; saat token ada, hanya `hosts` yang bisa dihubungi. Nilai yang ditandai *sensitive* tidak masuk ke rencana. Keluaran Terraform hanya ditulis di terminal runner, tidak dikirim ke server.
+
+Untuk penyedia lain, ganti nilainya, bukan kodenya:
+
+```json
+"infra": {
+  "dir": "infra", "environment": "staging",
+  "providers": ["registry.terraform.io/hashicorp/aws"],
+  "hosts": ["sts.amazonaws.com", "s3.ap-southeast-1.amazonaws.com"],
+  "read": { "AWS_ACCESS_KEY_ID": "XENON_AWS_READ_ID", "AWS_SECRET_ACCESS_KEY": "XENON_AWS_READ_KEY" },
+  "write": { "AWS_ACCESS_KEY_ID": "XENON_AWS_WRITE_ID", "AWS_SECRET_ACCESS_KEY": "XENON_AWS_WRITE_KEY" }
+}
+```
+
+State harus disimpan di backend jarak jauh yang host-nya ada di `hosts`, dan token baca perlu bisa membacanya. `"state": "runner"` menyimpan berkas state di komputer runner dan hanya untuk mencoba.
+
+**Batasnya:** kode Terraform yang sudah di-merge bisa membaca kedua token (ekspresi seperti `file()` berjalan di proses yang sama), jadi tinjau pull request infrastruktur seperti kode yang memegang kunci. Rencana memperlihatkan apa yang dilaporkan Terraform; provider bisa melakukan lebih dari itu. Siapa pun yang bisa memakai Docker di komputer runner dapat melihat token selama perintah berjalan. Hapus, rotasi rahasia, IAM dan DNS lewat jalur ini memakai gerbang yang sama (persetujuan passkey atas rencana persis), belum gerbang ketik-nama yang terpisah. Belum pernah dicoba terhadap akun Cloudflare sungguhan.
 
 **Yang diberikan sandbox:** setiap perintah berjalan di kontainer sekali pakai tanpa root, tanpa jaringan, tanpa kredensial, tanpa folder komputer Anda dan tanpa soket Docker, dengan batas CPU, memori, proses, disk dan waktu. Saat `install`, hanya registri yang terdaftar yang bisa dihubungi, dan hanya berkas paket (`manifests`) yang ada di sana. Tes selalu berjalan di sandbox baru. Pemindai memakai sandbox baru, dan jaringannya mati saat kode ada di dalamnya; npm audit hanya menerima dua berkas paket.
 

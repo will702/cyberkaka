@@ -163,6 +163,17 @@ export function Landing({ state, ledger }: { state: View; ledger?: Ledger }) {
                 </dd>
               </div>
             )}
+            {state.accounts && (
+              <div>
+                <dt>Some infrastructure changes cannot be undone.</dt>
+                <dd>
+                  Xenon marks what a plan deletes or replaces before you
+                  approve it, and going back is another plan that you approve.
+                  It cannot bring back the data something held. A plan shows
+                  what Terraform reports; a provider can do more than it says.
+                </dd>
+              </div>
+            )}
           </dl>
         </section>
 
@@ -263,7 +274,10 @@ function Privacy({ state, finding }: { state: View; finding: Finding }) {
             there. To fix a finding, the model provider you choose on that machine
             sees the code too. This server gets file names and the model's
             written summary, not the files or the test output. Longer quotes of
-            code are cut out of that summary; a short one can remain.
+            code are cut out of that summary; a short one can remain. For a
+            change of infrastructure, this server gets the plan you approve:
+            names, and values that Terraform does not mark as sensitive. It
+            never gets a cloud token or what Terraform printed.
           </p>
         )}
       </div>

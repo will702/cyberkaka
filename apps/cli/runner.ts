@@ -15,6 +15,8 @@ xenon runner fix <project> <finding>
                                    Let a model fix one finding, check the result, and ask for a pull request
 xenon runner pr <project> <branch>  Ask again for the pull request of a fix
 xenon runner check <project>       Look at the production site of a project now
+xenon runner infra <project> [commit]
+                                   Plan a Terraform change from merged code and ask for approval
 xenon runner push <project> <branch>
                                    Ask for approval to push a xenon/* branch
 
@@ -72,7 +74,7 @@ export async function runner([cmd, ...args]: string[]): Promise<unknown> {
     }
     return;
   }
-  if (cmd !== "push" && cmd !== "pr" && cmd !== "start" && cmd !== "fix" && cmd !== "check") throw Error(usage);
+  if (cmd !== "push" && cmd !== "pr" && cmd !== "start" && cmd !== "fix" && cmd !== "check" && cmd !== "infra") throw Error(usage);
   const me = loadIdentity(home);
   if (!me) throw Error("Pair this runner first: xenon runner pair <url>");
   const boss = supervisor({ me, call: post(me.url, me.key), home, projects: projects(), token, log: note });
@@ -120,6 +122,12 @@ export async function runner([cmd, ...args]: string[]): Promise<unknown> {
     const { live, results } = await boss.check(args[0], stop.signal);
     for (const r of results) note((r.ok ? "ok       " : r.ok === null ? "unknown  " : "problem  ") + r.check + ": " + r.detail);
     return { live: live ?? null, problems: results.filter((r) => r.ok === false).length };
+  }
+  if (cmd === "infra") {
+    if (args.length < 1 || args.length > 2) throw Error(usage);
+    const { plan, ...asked } = await boss.infra(args[0], args[1]);
+    note(plan + "\n");
+    return { ...asked, next: asked.done ?? "Read the plan, then approve it in Connect while `xenon runner start` is running." };
   }
   if (cmd === "pr") {
     if (args.length !== 2) throw Error(usage);

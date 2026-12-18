@@ -16,6 +16,7 @@ type Site = {
   checked: number | null; live: string | null; results: { check: string; ok: boolean | null; detail: string }[];
 };
 type Info = {
+  infra?: boolean;
   sites?: Site[];
   version: number;
   fixes: Fix[];
@@ -155,6 +156,19 @@ export function Runners({ state, busy: working, sync }: { state: View; busy: boo
             </div>
           </div>
         )),
+      )}
+      {info.infra && (
+        <>
+          <h3>Infrastructure</h3>
+          <p>
+            A runner can apply Terraform files from merged code. It reads what
+            is there with a token that cannot change anything, shows the plan
+            above, and marks what cannot be undone. After your passkey it reads
+            again, and applies only if the plan is still the same. Both tokens
+            stay on that machine. Terraform code you merge can read them, so
+            review it like any code that holds a key.
+          </p>
+        </>
       )}
       {info.sites && (
         <>

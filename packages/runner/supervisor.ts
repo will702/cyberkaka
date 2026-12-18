@@ -12,6 +12,8 @@ import { isTest } from "./guard.ts";
 import { pullText, type Record } from "./pull.ts";
 import { openRepo, remote, type Repo, type Token } from "./git.ts";
 import type { Project } from "./session.ts";
+import { access, infraPlan, isInfra, planning, readInfra, type Target } from "./infra.ts";
+import { busy, type openSandbox } from "./sandbox.ts";
 import { inspect, owned, Stopped, visitor, type Answer, type Door, type Result } from "./site.ts";
 /**
  * The trusted half. It holds the credentials and decides for itself: the server may
@@ -104,6 +106,9 @@ export function supervisor(o: {
   token?: Token;
   hub?: Hub;
   door?: Door;
+  /** Where tokens for infrastructure come from, and how its sandbox opens. */
+  env?: NodeJS.ProcessEnv;
+  open?: typeof openSandbox;
   log?: (line: string) => void;
 }) {
   const { me, call, home } = o;
@@ -182,6 +187,91 @@ export function supervisor(o: {
     const r = recorded(plan.commit);
     if (r?.fix) await call("reached", { fix: r.fix, state: "proposed", commit: plan.commit, evidence: pull.url });
   };
+  const infraOf = (t: Pick<Target, "project" | "remote" | "dir" | "environment">) => {
+    const p = Object.hasOwn(o.projects, t.project) ? o.projects[t.project] : undefined;
+    if (!p?.infra || !p.remote || remote(p.remote) !== t.remote || p.infra.dir !== t.dir || p.infra.environment !== t.environment)
+      throw Error("No project on this runner has that infrastructure.");
+    return { p, cfg: p.infra };
+  };
+  /** What this machine last applied there, the state file if it is kept here, and an apply that may still run. */
+  const ledger = async (t: Pick<Target, "project" | "remote" | "dir" | "environment">) => {
+    const dir = join(home, "infra"),
+      base = join(dir, await sha256(JSON.stringify([t.project, t.remote, t.dir, t.environment])));
+    const text = (name: string) => (existsSync(name) ? readFileSync(name, "utf8") : undefined);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    // Sensitive values enter a plan's hash only through this, so the server cannot guess them from it.
+    if (!existsSync(join(dir, "key"))) writeFileSync(join(dir, "key"), crypto.randomUUID() + crypto.randomUUID(), { mode: 0o600, flag: "wx" });
+    return {
+      key: text(join(dir, "key"))!,
+      applied: () => text(base),
+      state: () => (existsSync(base + ".tfstate") ? readFileSync(base + ".tfstate") : undefined),
+      running: (id?: string | null) => (id === undefined ? text(base + ".running") : id ? writeFileSync(base + ".running", id, { mode: 0o600 }) : rmSync(base + ".running", { force: true })),
+      save(commit?: string, state?: Buffer) {
+        if (state) writeFileSync(base + ".tfstate", state, { mode: 0o600 });
+        if (commit) writeFileSync(base, commit, { mode: 0o600 });
+      },
+    };
+  };
+  /** Only code that someone merged may meet a token. */
+  async function merged(p: Project, repo: Repo, commit: string) {
+    const head = await repo.live(remote(p.remote!), p.into);
+    for (const ref of new Set([p.branch, p.into])) await repo.fetch(ref).catch(() => {});
+    if (!head || (await repo.contains(head, commit)) !== true)
+      throw Error("That commit is not part of " + p.into + " at the remote, as far as this machine knows. Only merged code is applied.");
+  }
+  /** Read what is there now and write the plan for it. The caller closes it. */
+  async function drawUp(p: Project, t: Omit<Target, "applied">, x: { signal?: AbortSignal; lock?: boolean } = {}) {
+    const cfg = p.infra!,
+      repo = await repoFor(p),
+      book = await ledger(t);
+    await merged(p, repo, t.commit);
+    const made = await planning(cfg, await repo.work(t.commit), access(cfg, o.env ?? process.env), { state: book.state(), key: book.key, open: o.open, log, ...x });
+    return { made, book, text: infraPlan({ ...t, applied: book.applied() }, made.planned) };
+  }
+  async function change(step: Step) {
+    const t = readInfra(step.plan),
+      hash = await sha256(step.plan);
+    if (!existsSync(join(home, "asked", hash))) throw Error("Nobody asked for that change on this machine.");
+    if (t.remote !== step.repository) throw Error("The plan names another repository.");
+    const { p } = infraOf(t);
+    // The signature first: without it the server could make this machine plan again and again.
+    const live = { repository: t.remote, domain: "", environment: t.environment, base: t.applied ?? none, target: t.commit };
+    const { approval } = await call("approval", step);
+    const a =
+      approval &&
+      (await approved(me, approval, {
+        user: me.user, space: me.space, job: step.job, step: step.n, action: "change-infrastructure", ...live, plan: hash,
+      }).catch(() => undefined));
+    if (!a) throw Error("There is no valid approval for this exact change.");
+    // What is there may have changed since the plan was shown, so it is read again.
+    const { made, book, text } = await drawUp(p, t);
+    const keep = setInterval(() => void call("renew", { job: step.job, n: step.n }).catch(() => {}), 3 * 60000);
+    try {
+      if (text !== step.plan) throw Error("What is there no longer matches the approved plan. Ask again.");
+      if (!(await call("authorize", { ...step, live })).ok) throw Error("The server withdrew the approval.");
+      // On disk before acting, so a crash cannot use it again.
+      mark(home, "used", await sha256(a.id));
+      book.running(made.id);
+      let done: Awaited<ReturnType<typeof made.apply>>;
+      try {
+        done = await made.apply();
+      } catch {
+        throw new Unclear("The change may or may not have happened. It is checked again later, not repeated.");
+      }
+      book.save(done.ok ? t.commit : undefined, done.state);
+      book.running(null);
+      const back = t.applied ? " To go back, ask for a plan of " + t.applied + "." : "";
+      if (!done.ok) throw Error("Terraform stopped part of the way. Some of the plan may be done. What it printed is in the runner's own log." + back);
+      // A command that succeeded proves only that. Look again with the token that cannot change anything.
+      const left = await made.differs().catch(() => undefined);
+      if (left !== false)
+        throw Error("Applied " + t.commit + ", but " + (left ? "the code and what is there still differ." : "it could not be checked afterwards.") + back);
+      return `Applied ${made.pending === 1 ? "1 change" : made.pending + " changes"} from ${t.commit}. Checked afterwards: the code and what is there agree.`;
+    } finally {
+      clearInterval(keep);
+      await made.close();
+    }
+  }
   async function act(step: Step) {
     const plan = readPlan(step.plan),
       hash = await sha256(step.plan);
@@ -269,6 +359,31 @@ export function supervisor(o: {
     async recover() {
       for (const s of (await call("unknown", {})).steps as (Step & { target: string })[]) {
         try {
+          if (s.action === "change-infrastructure") {
+            const t = readInfra(s.plan),
+              { p, cfg } = infraOf(t);
+            if (cfg.state === "runner") {
+              log("An infrastructure change broke off and its state file may be lost. Look at job " + s.job + " yourself.");
+              continue;
+            }
+            const was = (await ledger(t)).running();
+            if (was && (await busy(was))) {
+              log("An infrastructure change from before is still running. Job " + s.job + " is looked at again later.");
+              continue;
+            }
+            // With the lock, so an apply that is still going somewhere shows as an error, not as nothing done.
+            const { made, book, text } = await drawUp(p, t, { lock: true });
+            await made.close();
+            book.running(null);
+            // Nothing left to do means it happened. The same plan again means it did not.
+            if (made.pending && text !== s.plan) {
+              log("An infrastructure change was done in part. Look at job " + s.job + " before settling it.");
+              continue;
+            }
+            if (!made.pending) book.save(t.commit);
+            await call("settle", { job: s.job, n: s.n, happened: !made.pending, evidence: made.pending ? "The same plan is still open" : "The code and what is there agree" });
+            continue;
+          }
           if (s.action !== "push" && s.action !== "open-pr") continue;
           const plan = readPlan(s.plan);
           const project = known(plan.remote),
@@ -306,6 +421,25 @@ export function supervisor(o: {
           log("Could not check a pull request: " + (e as Error).message);
         }
       }
+    },
+    /** Plan a change of infrastructure from merged code, and ask a person to approve exactly that. */
+    async infra(name: string, at?: string, signal?: AbortSignal) {
+      const p = Object.hasOwn(o.projects, name) ? o.projects[name] : undefined;
+      if (!p?.infra || !p.remote) throw Error("That project has no infrastructure and remote configured on this runner.");
+      const to = remote(p.remote),
+        repo = await repoFor(p);
+      const commit = at ?? (await repo.live(to, p.into));
+      if (!commit || !/^[0-9a-f]{40}$/.test(commit)) throw Error("Give a full commit, or push " + p.into + " first.");
+      const { made, text } = await drawUp(p, { project: name, remote: to, dir: p.infra.dir, environment: p.infra.environment, commit }, { signal });
+      await made.close();
+      if (!made.pending) return { commit, plan: text, done: "The code and what is there agree. Nothing to change." };
+      const t = readInfra(text);
+      const { job } = await call("propose", {
+        action: "change-infrastructure", repository: to, environment: t.environment, base: t.applied ?? none, target: commit, plan: text,
+      });
+      const asked = await sha256(text);
+      if (!existsSync(join(home, "asked", asked))) mark(home, "asked", asked);
+      return { job: job as string, commit, plan: text };
     },
     /** Look at the production site of a project, as any visitor could, and at which fixes are live there. */
     async check(name: string, outer?: AbortSignal): Promise<{ live?: string; results: Result[] }> {
@@ -463,8 +597,9 @@ export function supervisor(o: {
       if (!step) return false;
       let result: { ok: boolean; output: string };
       try {
-        if (step.action !== "push" && step.action !== "open-pr") throw Error("This runner does not do that.");
-        result = { ok: true, output: await act(step) };
+        if (step.action === "change-infrastructure" && isInfra(step.plan)) result = { ok: true, output: await change(step) };
+        else if (step.action !== "push" && step.action !== "open-pr") throw Error("This runner does not do that.");
+        else result = { ok: true, output: await act(step) };
       } catch (e) {
         if (e instanceof Unclear) {
           // Saying nothing lets the lease run out, which marks the step unknown.

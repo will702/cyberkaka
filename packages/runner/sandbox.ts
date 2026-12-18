@@ -106,6 +106,11 @@ export type Command = {
   /** Hosts that may be reached over HTTPS. Without it there is no network at all. */
   network?: string[];
   env?: Record<string, string>;
+  /**
+   * Like `env`, but the values are not in a command line. Whoever can use Docker on
+   * this machine can still read them while the command runs. Only for a token the work needs.
+   */
+  secrets?: Record<string, string>;
   ms?: number;
   signal?: AbortSignal;
   /** Keep only this output, without the error stream. For tools that print a report. */
@@ -227,9 +232,10 @@ export async function openSandbox(base: string, limits: Partial<Limits> = {}) {
             "-v", mount + (c.readOnly ? ",ro" : ""),
             "-w", c.folder ? "/work/" + safePath(c.folder) : "/work",
             ...Object.entries(env).flatMap(([k, v]) => ["-e", k + "=" + v]),
+            ...Object.keys(c.secrets ?? {}).flatMap((k) => ["-e", k]),
             "--entrypoint", args[0], image(c.image ?? base), ...args.slice(1),
           ],
-          { ms: l.life, max: c.report ? 32 << 20 : l.output },
+          { ms: l.life, max: c.report ? 32 << 20 : l.output, ...(c.secrets ? { env: { ...process.env, ...c.secrets } } : {}) },
         );
         if (c.report && r.cut) throw Error("The report is too large.");
         const text = r.out.toString("utf8");
@@ -253,6 +259,12 @@ export async function openSandbox(base: string, limits: Partial<Limits> = {}) {
     },
     close: remove,
   };
+}
+/** Whether a command of that sandbox is still running, for example after its runner was killed. */
+export async function busy(id: string) {
+  if (!/^[0-9a-f-]{36}$/.test(id)) return false;
+  const out = await must(["ps", "--filter", "label=" + label + "=" + id, "--format", "{{.Names}}"]);
+  return out.toString().split("\n").some((n) => n && !/-(keeper|proxy|copy)$/.test(n));
 }
 export type Sandbox = Awaited<ReturnType<typeof openSandbox>>;
 /**
