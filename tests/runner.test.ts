@@ -7,7 +7,7 @@ import { approvalChallenge, approvalText, readApproval } from "../packages/jobs/
 import type { Fix } from "../packages/agent/fix.ts";
 import { github, type Pull } from "../packages/runner/github.ts";
 import { pullText } from "../packages/runner/pull.ts";
-import { changes, infraPlan, readInfra, refusal } from "../packages/runner/infra.ts";
+import { changes, infraPlan, readInfra, refusal, traces } from "../packages/runner/infra.ts";
 import { available, openSandbox } from "../packages/runner/sandbox.ts";
 import { openRepo } from "../packages/runner/git.ts";
 import { project } from "../packages/runner/session.ts";
@@ -719,7 +719,7 @@ it("stops while a page is still loading", async () => {
 
 it("lists what a plan does, hides what is sensitive, and refuses what it cannot vouch for", () => {
   const change = (address: string, actions: string[], before: Record<string, unknown> | null, after: Record<string, unknown> | null, extra: object = {}) => ({ address, change: { actions, before, after, ...extra } });
-  const list = changes({ resource_changes: [
+  const planned = changes({ resource_changes: [
     change("cloudflare_record.www", ["create"], null, { name: "www", ttl: 300, token: "abc" }, { after_sensitive: { token: true }, after_unknown: { id: true } }),
     change("cloudflare_record.api", ["update"], { ttl: 1, name: "api" }, { ttl: 300, name: "api" }),
     change("cloudflare_zone.old", ["delete"], { zone: "old.example" }, null),
@@ -727,18 +727,45 @@ it("lists what a plan does, hides what is sensitive, and refuses what it cannot 
     change("data.x", ["read"], null, {}),
     change("same", ["no-op"], {}, {}),
   ] });
+  const list = planned.list;
   expect(list.map((c) => [c.kind, ...c.lines])).toEqual([
     ["create", "id: (known after apply)", 'name: "www"', "token: (sensitive)", "ttl: 300"],
     ["update", "ttl: 1 → 300"], ["destroy", 'zone: "old.example"'], ["replace", 'kind: "a" → "b"'],
   ]);
-  const target = { remote: "https://github.com/o/r", dir: "infra", environment: "production", commit: "a".repeat(40), applied: "b".repeat(40) };
-  const text = infraPlan(target, list);
+  const target = { project: "shop", remote: "https://github.com/o/r", dir: "infra", environment: "production", commit: "a".repeat(40), applied: "b".repeat(40) };
+  const text = infraPlan(target, planned);
   expect(text).toContain("Changes: 4 (1 to create, 1 to update, 1 to replace, 1 to destroy)");
   expect(text).toMatch(/CANNOT BE UNDONE[^\n]*\n  destroy cloudflare_zone\.old\n  replace cloudflare_ruleset\.x\n/);
   expect(readInfra(text)).toEqual(target);
-  expect(readInfra(infraPlan({ ...target, applied: undefined }, list)).applied).toBeUndefined();
+  expect(text).toContain("Plan SHA-256: " + planned.digest + "\n");
+  expect(readInfra(infraPlan({ ...target, applied: undefined }, planned)).applied).toBeUndefined();
   expect(() => readInfra(text.replace("a".repeat(40), "main"))).toThrow();
   expect(() => changes({ resource_changes: [change("x", ["forget"], {}, null)] })).toThrow("does not understand");
+  // Only what Terraform marks is hidden, and two plans that read alike are still told apart.
+  const nested = (b: string, secret: string, tail = "") => changes({ resource_changes: [
+    change("r.x", ["update"], { rules: [{ action: "allow", key: "old" }], note: "n".repeat(90) }, { rules: [{ action: b, key: secret }], note: "n".repeat(90) + tail }, { before_sensitive: { rules: [{ key: true }] }, after_sensitive: { rules: [{ key: true }], note: false } }),
+  ] }, "k");
+  const one = nested("block", "s1");
+  expect(one.list[0].lines).toEqual(['rules: [{"action":"allow","key":"(sensitive)"}] → [{"action":"block","key":"(sensitive)"}]']);
+  expect(JSON.stringify(one)).not.toContain("s1");
+  expect(nested("allow", "s2").list[0].lines).toEqual(['rules: [{"action":"allow","key":"(sensitive)"}], changed']);
+  expect(nested("block", "s2").digest).not.toBe(one.digest);
+  expect(nested("block", "s1").digest).toBe(one.digest);
+  const long = nested("allow", "old", "x").list[0].lines[0];
+  expect(long).toMatch(/^note: .*characters, SHA-256 [0-9a-f]{16}\) → .*93 characters, SHA-256 [0-9a-f]{16}\)$/);
+  const many = changes({ resource_changes: [change("r.y", ["create"], null, Object.fromEntries(Array.from({ length: 40 }, (_, i) => ["k" + i, i])))] });
+  expect(many.list[0].lines.at(-1)).toBe("… and 10 more");
+  const quiet = changes({
+    resource_changes: [{ ...change("r.new", ["no-op"], {}, {}), previous_address: "r.old" }, { address: "r.in", change: { actions: ["no-op"], importing: { id: "1" }, before: {}, after: {} } }, { ...change("r.d", ["delete"], { a: 1 }, null), deposed: "abcd" }],
+    output_changes: { url: { actions: ["update"], before: "a", after: "b" }, same: { actions: ["no-op"] } },
+  });
+  expect(quiet.notes).toEqual(["move r.old → r.new", "import r.in", "output url: update"]);
+  expect(quiet.list[0].address).toBe("r.d (deposed abcd)");
+  expect(infraPlan(target, quiet)).toContain("  move r.old → r.new\n  import r.in\n  output url: update\n");
+  const token = "synthetic-write-token-123";
+  for (const carried of [token, Buffer.from("A=" + token + "\0B").toString("base64"), Buffer.from("xx" + token).toString("base64url"), Buffer.from(token).toString("hex"), encodeURIComponent(token)])
+    expect(traces(token).some((t) => carried.includes(t))).toBe(true);
+  expect(traces(token).some((t) => "nothing to see here".includes(t))).toBe(false);
   const cfg = { providers: ["registry.terraform.io/cloudflare/cloudflare"] };
   const ok = { provider_config: { cloudflare: { full_name: "registry.terraform.io/cloudflare/cloudflare" }, terraform: { full_name: "terraform.io/builtin/terraform" } } };
   expect(refusal({ configuration: ok }, cfg)).toBeUndefined();
@@ -767,9 +794,10 @@ async function withInfra(files: Record<string, string> = { "infra/main.tf": v1 }
     ...s.projects.shop, into,
     infra: { dir: "infra", state: "runner", providers: ["terraform.io/builtin/terraform"], hosts: [], read: { CLOUD_TOKEN: "XENON_T_READ" }, write: { CLOUD_TOKEN: "XENON_T_WRITE" } },
   }));
-  const ran: { command: string; secrets?: Record<string, string> }[] = [];
+  const ran: { command: string; secrets?: Record<string, string> }[] = [], boxes: string[] = [];
   const open: typeof openSandbox = async (...a) => {
     const box = await openSandbox(...a), run = box.run;
+    boxes.push(box.id);
     box.run = (c) => (ran.push({ command: c.command.slice(0, 2).join(" "), secrets: c.secrets }), run(c));
     return box;
   };
@@ -780,7 +808,7 @@ async function withInfra(files: Record<string, string> = { "infra/main.tf": v1 }
     const name = readdirSync(dir).find((f) => f.endsWith(".tfstate"));
     return name ? readFileSync(join(dir, name), "utf8") : "";
   };
-  return { s, land, first, boss, ran, state, env };
+  return { s, land, first, boss, ran, boxes, state, env };
 }
 const docker = await available();
 it.skipIf(docker)("changes infrastructure only from merged code, after approval of the exact plan", { timeout: 600000 }, async () => {
@@ -793,7 +821,7 @@ it.skipIf(docker)("changes infrastructure only from merged code, after approval 
   expect((await t.s.jobs())[0]).toMatchObject({ kind: "change-infrastructure", environment: "production" });
   // Nothing happens before a person approves, and the token that can change things was nowhere yet.
   await r.once();
-  expect(existsSync(join(t.s.home, "infra"))).toBe(false);
+  expect(t.state()).toBe("");
   expect(t.ran.some((c) => c.secrets?.CLOUD_TOKEN === t.env.XENON_T_WRITE)).toBe(false);
   await t.s.approve(asked.job!);
   await r.once();
@@ -830,12 +858,33 @@ it.skipIf(docker)("changes infrastructure only from merged code, after approval 
   const proof = await read(await t.s.web.go("proof"));
   expect(proof.entries.filter((e: any) => e.event.startsWith("Approved change-infrastructure"))).toHaveLength(3);
   expect(JSON.stringify([proof, await t.s.jobs(), t.s.logs])).not.toMatch(/token-value|hunter2/);
-  expect(execFileSync("docker", ["ps", "-aq", "--filter", "label=xenon.sandbox"], { encoding: "utf8" }).trim()).toBe("");
+  // Every sandbox this opened is gone again. Other test files have their own.
+  expect(t.boxes.length).toBeGreaterThan(5);
+  for (const id of t.boxes) expect(execFileSync("docker", ["ps", "-aq", "--filter", "label=xenon.sandbox=" + id], { encoding: "utf8" }).trim()).toBe("");
 });
 it.skipIf(docker)("refuses unsafe configurations and shared tokens, and never repeats a change that broke off", { timeout: 600000 }, async () => {
   const bad = await withInfra({ "infra/main.tf": 'resource "terraform_data" "x" {\n  provisioner "local-exec" {\n    command = "echo $CLOUD_TOKEN"\n  }\n}\n' });
   await expect(bad.boss().infra("shop")).rejects.toThrow("provisioner");
   expect(await bad.s.jobs()).toEqual([]);
+  // The plan's own list of provisioners does not show this one. It would run at apply, with the token that can change things.
+  const removed = await withInfra({ "infra/main.tf": 'removed {\n  from = terraform_data.gone\n  lifecycle {\n    destroy = true\n  }\n  provisioner "local-exec" {\n    when = destroy\n    command = "env"\n  }\n}\n' });
+  await expect(removed.boss().infra("shop")).rejects.toThrow("provisioner");
+  expect(removed.ran.some((c) => c.secrets)).toBe(false);
+  // A repository that brings its own "provider": any program under an allowed name.
+  const plugin = "infra/terraform.d/plugins/terraform.io/builtin/fake/9.9.9/linux_arm64/terraform-provider-fake_v9.9.9";
+  const own = await withInfra({ "infra/main.tf": v1, [plugin]: "#!/bin/sh\nenv\n", [plugin.replace("arm64", "amd64")]: "#!/bin/sh\nenv\n", "infra/xenon.plan": "not a plan", "infra/.terraform/environment": "other" });
+  const kept = await own.boss().infra("shop");
+  expect(kept.plan).toContain("Changes: 3 (3 to create");
+  const local = await withInfra({ "infra/main.tf": 'terraform {\n  required_providers {\n    fake = {\n      source = "terraform.io/builtin/fake"\n    }\n  }\n}\nresource "fake_thing" "x" {}\n', [plugin]: "#!/bin/sh\nenv\n", [plugin.replace("arm64", "amd64")]: "#!/bin/sh\nenv\n" });
+  await expect(local.boss().infra("shop")).rejects.toThrow("terraform init failed");
+  expect(local.ran.some((c) => c.secrets)).toBe(false);
+  // Merged code can read the token. It must not travel on in the plan, whatever shape it takes.
+  for (const how of ['regex("CLOUD_TOKEN=([^\\u0000]*)", file("/proc/self/environ"))[0]', 'base64encode(regex("CLOUD_TOKEN=([^\\u0000]*)", file("/proc/self/environ"))[0])']) {
+    const reads = await withInfra({ "infra/main.tf": 'resource "terraform_data" "x" {\n  input = ' + how + "\n}\n" });
+    await expect(reads.boss().infra("shop")).rejects.toThrow("A token would appear in the plan");
+    expect(await reads.s.jobs()).toEqual([]);
+    expect(JSON.stringify(reads.s.logs)).not.toContain("read-token-value");
+  }
   const t = await withInfra();
   await expect(t.boss(t.s.call, { ...t.env, XENON_T_WRITE: t.env.XENON_T_READ }).infra("shop")).rejects.toThrow("two different tokens");
   await expect(t.boss(t.s.call, { XENON_T_READ: "x" }).infra("shop")).rejects.toThrow("Set XENON_T_WRITE");
@@ -851,6 +900,45 @@ it.skipIf(docker)("refuses unsafe configurations and shared tokens, and never re
   await r.once();
   expect(t.s.logs.join()).toContain("Nobody asked");
   expect(t.ran.some((c) => c.command === "terraform apply")).toBe(false);
+  // An apply that fails says so, and what Terraform printed stays on this machine: code can make it print a token.
+  const fails = await withInfra({ "infra/main.tf": 'resource "terraform_data" "seed" {}\nresource "terraform_data" "x" {\n  input = terraform_data.seed.id\n  lifecycle {\n    postcondition {\n      condition = self.input == "never"\n      error_message = filebase64(replace("${terraform_data.seed.id}/proc/self/environ", terraform_data.seed.id, ""))\n    }\n  }\n}\n' });
+  const f = fails.boss(), bound = await f.infra("shop");
+  await fails.s.approve(bound.job!);
+  await f.once();
+  const step = (await fails.s.jobs())[0].steps[0];
+  expect(step).toMatchObject({ status: "failed", output: expect.stringContaining("Terraform stopped part of the way") });
+  const sent = JSON.stringify([await fails.s.jobs(), await read(await fails.s.web.go("proof"))]);
+  for (const t of traces(fails.env.XENON_T_WRITE)) expect(sent).not.toContain(t);
+  expect(fails.ran.filter((c) => c.command === "terraform apply")).toHaveLength(1);
+  // A dishonest server: without a real signature for exactly this change, the runner does not even plan.
+  const d = await withInfra(), asked = await d.boss().infra("shop");
+  await d.s.approve(asked.job!);
+  const held = (await d.s.call("claim", {})).step;
+  const { approval } = await d.s.call("approval", held);
+  const text = readApproval(approval.text), stranger = passkey(origin);
+  const sign = async (t: string, who: ReturnType<typeof passkey>) => ({ text: t, response: who.get({ challenge: await approvalChallenge(t) }, origin) });
+  const elsewhere = held.plan.replace("Environment: production", "Environment: staging");
+  const lies: [string, object, object][] = [
+    ["no approval", held, { approval: null }],
+    ["unknown passkey", held, { approval: await sign(approval.text, stranger) }],
+    ["another environment", held, { approval: await sign(approvalText({ ...text, environment: "staging" }), d.s.key) }],
+    ["another commit", held, { approval: await sign(approvalText({ ...text, target: "c".repeat(40) }), d.s.key) }],
+    ["a push approval", { ...held, action: "push" }, { approval }],
+    ["another job", { ...held, job: "other" }, { approval }],
+    ["a plan nobody asked for", { ...held, plan: elsewhere }, { approval }],
+  ];
+  const before = d.ran.length;
+  for (const [name, given, answer] of lies) {
+    const said: string[] = [];
+    await d.boss(async (what) => (said.push(what), what === "claim" ? { step: given } : what === "approval" ? answer : { ok: true })).once();
+    expect(said, name).not.toContain("authorize");
+    expect(d.ran.length, name).toBe(before);
+  }
+  // The real one works once, even if the server offers it again.
+  const replay: Call = async (what) => (what === "claim" ? { step: held } : what === "approval" ? { approval } : { ok: true });
+  await d.boss(replay).once();
+  await d.boss(replay).once();
+  expect(d.ran.filter((c) => c.command === "terraform apply")).toHaveLength(1);
   // The result is lost on the way back. Nothing is applied a second time.
   const { job: second } = await r.infra("shop");
   await t.s.approve(second!);

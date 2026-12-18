@@ -106,7 +106,10 @@ export type Command = {
   /** Hosts that may be reached over HTTPS. Without it there is no network at all. */
   network?: string[];
   env?: Record<string, string>;
-  /** Like `env`, but the values never appear in a command line. Only for a token the work needs. */
+  /**
+   * Like `env`, but the values are not in a command line. Whoever can use Docker on
+   * this machine can still read them while the command runs. Only for a token the work needs.
+   */
   secrets?: Record<string, string>;
   ms?: number;
   signal?: AbortSignal;
@@ -256,6 +259,12 @@ export async function openSandbox(base: string, limits: Partial<Limits> = {}) {
     },
     close: remove,
   };
+}
+/** Whether a command of that sandbox is still running, for example after its runner was killed. */
+export async function busy(id: string) {
+  if (!/^[0-9a-f-]{36}$/.test(id)) return false;
+  const out = await must(["ps", "--filter", "label=" + label + "=" + id, "--format", "{{.Names}}"]);
+  return out.toString().split("\n").some((n) => n && !/-(keeper|proxy|copy)$/.test(n));
 }
 export type Sandbox = Awaited<ReturnType<typeof openSandbox>>;
 /**

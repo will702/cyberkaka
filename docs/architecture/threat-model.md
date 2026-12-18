@@ -28,6 +28,9 @@ Provider keys, repository and cloud credentials, source code, findings, approval
 | Model that claims success | Get a bad fix merged | Xenon runs the tests and scanner itself; new tests must fail on the old code; weakened checks are refused; a person merges | 4 |
 | Someone checking a site that is not theirs | Use Xenon to probe others | Proof of ownership at every check, only hosts listed on the runner, GET only, one request a second, no redirects to other hosts | 5 |
 | Hostile or wrong site | Reach the runner's network, fake a verified fix | Public addresses only, pinned; limits on size, time and count; results hold no content; the problem must have been seen before the fix | 5 |
+| Unmerged or hostile Terraform code | Use a cloud token, run commands | Only commits in the target branch; providers from an allowed list, downloaded with no token; repository-supplied plugins, plans and settings removed; provisioners refused | 6 |
+| Infrastructure that changed after approval | Apply a plan nobody saw | The runner plans again after approval and applies only if the text, with its hash over every value, is identical | 6 |
+| Dishonest server | Learn a cloud token, trigger changes | Tokens never leave the runner; Terraform output is not sent; the approval is verified before the runner plans or applies | 6 |
 | Hostile repository | Run code on the host through Git | Own bare copy; hooks, filters and repository settings are never used | 3 |
 | Stolen runner key | Push or approve | A push still needs a passkey signature; the key can be revoked at once | 3 |
 
@@ -42,6 +45,12 @@ Provider keys, repository and cloud credentials, source code, findings, approval
 - **Hiding secrets in code stops accidents, not intent.** A model with shared code can run commands that encode a secret first.
 - **A site reports its own commit.** Xenon cannot tell whether that is honest, so a production-verified fix rests on the site's word about the version and on one probe. The server also takes the runner's word that ownership was proven; the owner of the workspace runs both.
 - **Test-verified is not proof of security.** The same model writes the fix and its test, and code can be rewritten so that a scanner no longer recognises it. A fix can pass every check and still be incomplete. A person reviews and merges.
+- **Merged Terraform code can read the tokens it runs with.** An expression can read the process environment. The plan is refused if a token shows up in it, plain or in a common encoding, and output never leaves the runner, but code that is determined can send a token to any host on the project's list. Review infrastructure pull requests accordingly.
+- **A plan is what Terraform and the provider report.** A provider can do more than its plan says. Only providers on the project's list run, and their signatures are checked by Terraform at download.
+- **Tokens are visible to whoever controls Docker on the runner's machine** while a command runs.
+- **Read and write tokens are only checked to be different values.** Whether the read token really cannot change anything is up to the person who made it.
+- **Deleting data, rotating secrets, IAM and DNS through Terraform use the infrastructure gate:** a passkey signature over the exact plan, with deletions marked. The separate typed-name gate exists in policy but no flow uses it yet.
+- **Infrastructure changes are untested against a real cloud account.** The tests use Terraform's built-in resource and local state.
 - **The server sees the file names of a proposed push,** and a runner trusts its pinned passkeys until it is paired again.
 - **`xenon scan` still runs scanners on the host.** The sandboxed way is the runner's `scan` tool.
 - **Entries after the last checkpoint can be rebuilt by the operator.** So can guest ledgers, which are never published, and any ledger on a server without checkpoints.

@@ -85,6 +85,9 @@ Docker is what people already have, on every system the CLI supports. gVisor or 
 ## 8. Our own small egress proxy
 Docker cannot limit a network to named hosts. The proxy is 20 lines in a container with the same restrictions, instead of a second image to trust and update.
 
+## 9. Terraform runs in a sandbox that holds one token
+Every other sandbox has no credentials. Terraform cannot plan without one, and a provider is a downloaded program. Running it on the host would give that program the user's whole machine. So it runs in the same kind of container, which reaches only the hosts listed for the project, and the token that can change things enters only for `terraform apply` of an approved plan. No Terraform SDK or cloud SDK is added: the runner calls the pinned `hashicorp/terraform` image and reads `terraform show -json`. Cost: merged Terraform code can read the token it runs with, so merged code is trusted that far, and we say so.
+
 ## Production checks (Stage 5)
 - **Where:** in the supervisor, not on the server. The server cannot see certificates from Workers, and should not send requests to addresses a workspace types in. The runner only visits the exact host its owner listed in `projects.json`.
 - **Ownership:** a random token in DNS or a well-known file, looked up again at every check. The server accepts a report or a new state only within an hour of that proof.
@@ -93,3 +96,16 @@ Docker cannot limit a network to named hosts. The proxy is 20 lines in a contain
 - **Production-verified:** a probe written by a person showed the problem at a commit without the fix, does not show it now, and the live commit stayed the same during the check.
 - **No model** takes part in any of this.
 - **Flag and rollback:** `sites`. Turning it off closes every route; the table can stay.
+
+## Infrastructure changes (Stage 6)
+- **Order:** read state → plan → show what changes, what cannot be undone and how to go back → passkey approval → read again → apply → verify → name the commit to go back to if verification fails.
+- **Where:** `packages/runner/infra.ts` plans and applies; the supervisor asks, checks the approval and records. Cloudflare is the default configuration. Another provider is other values in the project's `infra` settings: providers, hosts and which variables hold the tokens.
+- **Only merged code.** The commit must be part of the target branch at the remote. A change of infrastructure starts as a pull request.
+- **Two tokens.** The read token plans and verifies. The write token is present only for `terraform apply` of the plan file that was just summarised. The runner refuses when they are the same value. It cannot check what a token is allowed to do; the person scopes them.
+- **Before any token is present:** the repository's own `.terraform`, `terraform.d` and plan file are removed, the runner writes its own CLI settings (providers only from the allowed list, straight from the registry), providers are downloaded with no token, and files that mention a provisioner are refused.
+- **The plan text** is what the passkey signs. It names project, remote, folder, environment, commit and the commit applied before, lists every create, update, replace and destroy with values, and lists moves, imports and output changes. Values that Terraform marks as sensitive are hidden. A SHA-256 over the whole plan is part of the text, so two plans that read alike are still different approvals; sensitive values enter that hash through a key that stays on the runner.
+- **Recheck:** after approval the runner plans again. Any difference in the text means the approval is for something else, and nothing is applied.
+- **Interrupted:** the approval is marked used before `apply`. Recovery waits while the old apply still runs, then plans with the state lock on. Nothing left to do means it happened; the same plan means it did not; anything else is left for a person. The lease is renewed while Terraform runs.
+- **Output stays local.** What Terraform prints goes to the runner's terminal only. A plan that contains a token, plain or in a common encoding, is refused.
+- **No model** takes part.
+- **Flag and rollback:** `infra`. Off closes proposing, approving and running; no migration was needed.

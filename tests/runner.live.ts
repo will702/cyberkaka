@@ -1,7 +1,7 @@
 /** The whole path with real processes: npm run build && node tests/runner.live.ts. Needs Docker. */
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,10 +25,11 @@ git(source, "add", "-A");
 git(source, "commit", "-qm", "one");
 git(top, "clone", "-q", "--bare", source, remote);
 writeFileSync(join(home, "projects.json"), JSON.stringify({
-  shop: { source, remote, test: ["npm", "test"], shareCode: true },
+  shop: { source, remote, test: ["npm", "test"], shareCode: true, into: git(source, "rev-parse", "--abbrev-ref", "HEAD"),
+    infra: { dir: "infra", state: "runner", providers: ["terraform.io/builtin/terraform"], hosts: [], read: { CLOUD_TOKEN: "XENON_T_READ" }, write: { CLOUD_TOKEN: "XENON_T_WRITE" } } },
   private: { source },
 }));
-const env = { ...process.env, XENON_HOME: home, XENON_GIT_TOKEN: "synthetic-git-token" };
+const env = { ...process.env, XENON_HOME: home, XENON_GIT_TOKEN: "synthetic-git-token", XENON_T_READ: "synthetic-read-token", XENON_T_WRITE: "synthetic-write-token" };
 const wait = async (what: string, ok: () => boolean | Promise<boolean>) => {
   for (let i = 0; i < 120; i++) {
     if (await ok()) return;
@@ -42,7 +43,7 @@ const start = (file: string, args: string[], extra: object = {}) => {
   for (const s of [child.stdout, child.stderr]) s.on("data", (b) => (out.text += b));
   return { child, out };
 };
-const server = start("apps/server/main.ts", [], { PORT: "8823", DATA_DIR: join(top, "data"), RATE_LIMIT: "500", XENON_FEATURES: "accounts,jobs,sites", XENON_ORIGIN: url });
+const server = start("apps/server/main.ts", [], { PORT: "8823", DATA_DIR: join(top, "data"), RATE_LIMIT: "500", XENON_FEATURES: "accounts,jobs,sites,infra", XENON_ORIGIN: url });
 const browser = await chromium.launch();
 const mcp = new Client({ name: "live", version: "1" });
 let runner: ReturnType<typeof start> | undefined;
@@ -148,6 +149,21 @@ try {
   await page.getByText("Remaining risk: None known").waitFor();
   if (process.env.SHOTS) await page.locator("section", { has: page.locator("#runner-title") }).screenshot({ path: join(process.env.SHOTS, "fixes.png") });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  // A Terraform change: merged code, the plan on the screen, a passkey, then the apply.
+  mkdirSync(join(source, "infra"));
+  writeFileSync(join(source, "infra", "main.tf"), 'resource "terraform_data" "shop" {\n  input = "open"\n}\n');
+  git(source, "add", "-A");
+  git(source, "commit", "-qm", "infra");
+  git(source, "push", "-q", remote, "HEAD");
+  const planned = cli("infra", "shop");
+  assert.ok(planned.job, JSON.stringify(planned));
+  const change = page.locator(".job", { hasText: "Change infrastructure with Terraform" });
+  await change.getByText("create terraform_data.shop").waitFor({ timeout: 15000 });
+  assert.ok(!readdirSync(join(home, "infra")).some((f) => f.endsWith(".tfstate")));
+  await change.getByRole("button", { name: "Approve with passkey" }).click();
+  await wait("apply", () => existsSync(join(home, "infra")) && readdirSync(join(home, "infra")).some((f) => f.endsWith(".tfstate")));
+  await page.getByText("Checked afterwards: the code and what is there agree.").waitFor({ state: "attached", timeout: 30000 });
+  assert.match(cli("infra", "shop").done, /Nothing to change/);
   // The sites screen. The runner's part is played here, because there is no public site to visit.
   await page.getByLabel("Host name of the site").fill("shop.example.com");
   await page.getByRole("button", { name: "Add and allow checks" }).click();
@@ -178,7 +194,7 @@ try {
   const { key } = JSON.parse(readFileSync(join(home, "runner.json"), "utf8"));
   const files = readdirSync(join(top, "data"), { recursive: true, withFileTypes: true }).filter((f) => f.isFile());
   const everything = files.map((f) => readFileSync(join(f.parentPath, f.name), "latin1")).join() + server.out.text + runner.out.text;
-  for (const secret of [key, code, env.XENON_GIT_TOKEN, client.trim()]) assert.ok(!everything.includes(secret) && !seen.join().includes(secret));
+  for (const secret of [key, code, env.XENON_GIT_TOKEN, env.XENON_T_READ, env.XENON_T_WRITE, client.trim()]) assert.ok(!everything.includes(secret) && !seen.join().includes(secret));
   assert.equal(execFileSync("docker", ["ps", "-aq", "--filter", "label=xenon.sandbox"], { encoding: "utf8" }).trim(), "");
   console.log("Runner workflow OK");
 } catch (e) {

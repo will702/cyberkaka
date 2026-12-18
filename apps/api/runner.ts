@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { allowed } from "../../packages/policy/index.ts";
-import { authorize, claim, create, finish, prepare, settle, sweep, type Step } from "../../packages/jobs/index.ts";
+import { authorize, claim, create, finish, prepare, renew, settle, sweep, type Step } from "../../packages/jobs/index.ts";
 import { clean, redactCode } from "../../packages/reports/index.ts";
 import { sha256 } from "../../packages/shared/seal.ts";
 import { site, type Space } from "./account.ts";
@@ -275,6 +275,9 @@ runner.post("/:step", async (c) => {
     .bind(job, n, me.space, me.id)
     .first<Step>();
   if (!held) throw refuse("This runner does not hold that step.", 409);
+  if (held.action === "change-infrastructure" && !infraOn(c.env)) throw refuse("This server changes no infrastructure.", 403);
+  // For work that takes longer than one lease.
+  if (step === "renew") return c.json({ ok: await renew(db, held, me.id, lease, now) });
   if (step === "approval") {
     const approval = await db
       .prepare("SELECT text,response FROM approvals WHERE job=? AND n=? AND space=? AND status='approved'")
