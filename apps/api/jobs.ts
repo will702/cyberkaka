@@ -36,6 +36,8 @@ export const jobsOn = (env: Env) =>
 /** Production checks need a runner, so they also need jobs. */
 export const sitesOn = (env: Env) =>
   jobsOn(env) && (env.XENON_FEATURES ?? "").split(",").some((v) => v.trim() === "sites");
+export const infraOn = (env: Env) =>
+  jobsOn(env) && (env.XENON_FEATURES ?? "").split(",").some((v) => v.trim() === "infra");
 export const jobs = new Hono<{ Bindings: Env }>();
 jobs.all("/:step?", async (c) => {
   const step = c.req.param("step") ?? "jobs";

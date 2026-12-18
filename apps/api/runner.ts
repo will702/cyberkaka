@@ -7,7 +7,7 @@ import { clean, redactCode } from "../../packages/reports/index.ts";
 import { sha256 } from "../../packages/shared/seal.ts";
 import { site, type Space } from "./account.ts";
 import { isHost } from "../../packages/providers/address.ts";
-import { jobsOn, sitesOn } from "./jobs.ts";
+import { infraOn, jobsOn, sitesOn } from "./jobs.ts";
 import { change } from "./space.ts";
 import type { Env } from "./index.ts";
 /** Longer than a push may take. After it, the step becomes unknown. */
@@ -18,8 +18,9 @@ const commit = z.string().regex(/^[0-9a-f]{40}$/);
 const at = z.object({ job: z.string().max(100), n: z.number().int().min(0) });
 /** What a runner can be asked to do so far. */
 const proposal = z.object({
-  action: z.enum(["push", "open-pr"]),
+  action: z.enum(["push", "open-pr", "change-infrastructure"]),
   repository: z.string().min(1).max(500),
+  environment: z.string().regex(/^[\w-]{0,60}$/).default(""),
   plan: z.string().min(1).max(50000),
   base: commit,
   target: commit,
@@ -112,9 +113,10 @@ runner.post("/:step", async (c) => {
   if (!allowed("runner", step)) throw refuse("A runner cannot do that.", 403);
   if (step === "propose") {
     const p = proposal.parse(body);
+    if (p.action === "change-infrastructure" && !infraOn(c.env)) throw refuse("This server changes no infrastructure.", 403);
     await sweep(db, me.space, now);
     const job = await create(db, me.space, {
-      kind: p.action, repository: p.repository, domain: "", environment: "",
+      kind: p.action, repository: p.repository, domain: "", environment: p.environment,
       steps: [{ action: p.action, plan: p.plan }], ms: 86400000, runner: me.id,
     }, now);
     if (!job) throw refuse("This workspace has too many open jobs.", 409);

@@ -7,6 +7,7 @@ import { hidden, parse, redactCode } from "../reports/index.ts";
 import { scanners, toSarif, type Scanner } from "../reports/scans.ts";
 import { sha256 } from "../shared/seal.ts";
 import { openRepo, type Token, type Work } from "./git.ts";
+import { infra } from "./infra.ts";
 import { openSandbox, type Result, type Sandbox } from "./sandbox.ts";
 import { scanWork } from "./scan.ts";
 const at = z.string().regex(/^\/(?!\/)[\x21-\x7e]{0,500}$/);
@@ -32,6 +33,8 @@ export const project = z.strictObject({
   automaticPr: z.boolean().default(false),
   /** The branch a pull request goes to. */
   into: z.string().regex(/^[\w][\w./-]{0,200}$/).default("main"),
+  /** Infrastructure kept as Terraform files in this repository. */
+  infra: infra.optional(),
   /** The production site. Only this exact host is ever checked. */
   site: z.strictObject({
     host: z.string().refine(isHost, "Give a public host name, like shop.example.com"),

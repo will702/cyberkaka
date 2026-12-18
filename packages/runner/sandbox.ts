@@ -106,6 +106,8 @@ export type Command = {
   /** Hosts that may be reached over HTTPS. Without it there is no network at all. */
   network?: string[];
   env?: Record<string, string>;
+  /** Like `env`, but the values never appear in a command line. Only for a token the work needs. */
+  secrets?: Record<string, string>;
   ms?: number;
   signal?: AbortSignal;
   /** Keep only this output, without the error stream. For tools that print a report. */
@@ -227,9 +229,10 @@ export async function openSandbox(base: string, limits: Partial<Limits> = {}) {
             "-v", mount + (c.readOnly ? ",ro" : ""),
             "-w", c.folder ? "/work/" + safePath(c.folder) : "/work",
             ...Object.entries(env).flatMap(([k, v]) => ["-e", k + "=" + v]),
+            ...Object.keys(c.secrets ?? {}).flatMap((k) => ["-e", k]),
             "--entrypoint", args[0], image(c.image ?? base), ...args.slice(1),
           ],
-          { ms: l.life, max: c.report ? 32 << 20 : l.output },
+          { ms: l.life, max: c.report ? 32 << 20 : l.output, ...(c.secrets ? { env: { ...process.env, ...c.secrets } } : {}) },
         );
         if (c.report && r.cut) throw Error("The report is too large.");
         const text = r.out.toString("utf8");
