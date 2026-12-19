@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { harness } from "./harness.ts";
-import { purge } from "../apps/api/index.ts";
+import { app, purge } from "../apps/api/index.ts";
 import { folder, limiter, migrate, sqlite } from "../apps/server/bindings.ts";
 import before from "../fixtures/before.json";
 it("reports health and purges only expired spaces with their reports", async () => {
@@ -57,4 +57,29 @@ it("applies migrations once and limits requests per key", async () => {
     results.push((await limit.limit({ key: "ip" })).success);
   expect(results).toEqual([true, true, false]);
   expect((await limit.limit({ key: "other" })).success).toBe(true);
+});
+it("gives runners a rate budget of their own, apart from the browser", async () => {
+  const env = {
+    ...harness().env,
+    LIMIT: limiter(2, 60),
+    RUNNER_LIMIT: limiter(5, 60),
+  };
+  const post = (path: string) =>
+    app.request(
+      "http://localhost/api/" + path,
+      {
+        method: "POST",
+        body: "{}",
+        headers: { "content-type": "application/json" },
+      },
+      env,
+    );
+  // Refused because jobs are off here, until the runner's own budget runs out.
+  for (let i = 0; i < 5; i++)
+    expect((await post("runner/claim")).status).not.toBe(429);
+  expect((await post("runner/claim")).status).toBe(429);
+  // The browser still has its own two.
+  expect((await post("session")).status).not.toBe(429);
+  expect((await post("session")).status).not.toBe(429);
+  expect((await post("session")).status).toBe(429);
 });

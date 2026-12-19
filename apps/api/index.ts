@@ -23,6 +23,8 @@ import { checkpoint, latest, publishes, type Publishing } from "./checkpoint.ts"
 import { choose, connect, disconnect, forget, type Settings } from "./engine.ts";
 export type Env = Settings & Publishing & {
   LIMIT: RateLimit;
+  /** Budget of its own for paired runners, which poll; without it they share LIMIT. */
+  RUNNER_LIMIT?: RateLimit;
   DB: D1Database;
   REPORTS: R2Bucket;
 };
@@ -100,7 +102,11 @@ app.use("/api/*", async (c, next) => {
   )
     throw bad();
   if (c.req.method === "POST") {
-    const budget = await c.env.LIMIT.limit({
+    // A runner polls every few seconds, usually from the same address as its
+    // owner's browser. Separate budgets keep one from starving the other.
+    const limiter =
+      (c.req.path.startsWith("/api/runner/") && c.env.RUNNER_LIMIT) || c.env.LIMIT;
+    const budget = await limiter.limit({
       key: c.req.header("cf-connecting-ip") ?? "local",
     });
     if (!budget.success)
